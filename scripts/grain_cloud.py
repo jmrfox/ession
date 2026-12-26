@@ -28,6 +28,8 @@ import argparse
 import logging
 from pathlib import Path
 
+import soundfile as sf
+
 from ession import Audio, GrainCloud
 
 log = logging.getLogger(__name__)
@@ -113,6 +115,16 @@ def main(argv: list[str] | None = None) -> Path:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     args = parse_args(argv)
 
+    try:
+        return _make_cloud(args)
+    except (ValueError, OSError, sf.SoundFileError) as e:
+        # Bad settings, a source that is too short, or a file that
+        # cannot be read or written: report it in one line, not as a
+        # Python traceback.
+        raise SystemExit(f"error: {e}") from e
+
+
+def _make_cloud(args: argparse.Namespace) -> Path:
     source = Audio.read(args.input)
     cloud = GrainCloud(
         source,

@@ -319,3 +319,21 @@ def test_script_rejects_three_numbers(tmp_path):
     script = load_script()
     with pytest.raises(SystemExit):
         script.parse_args(["in.wav", "out.wav", "--pitch", "1", "2", "3"])
+
+
+@pytest.mark.parametrize(
+    "make_input, extra, message",
+    [
+        (lambda p: None, [], "error"),  # input file does not exist
+        (lambda p: Audio(np.zeros(20), SR).write(p), [], "too short"),
+        (lambda p: sine(440).write(p), ["--pitch", "nan"], "finite"),
+        (lambda p: sine(440).write(p), ["--duration", "0"], "duration"),
+    ],
+)
+def test_script_reports_errors_in_one_line(tmp_path, make_input, extra, message):
+    script = load_script()
+    src = tmp_path / "in.wav"
+    make_input(src)
+    with pytest.raises(SystemExit) as info:
+        script.main([str(src), str(tmp_path / "out.wav"), *extra])
+    assert str(info.value).startswith("error:") and message in str(info.value)
