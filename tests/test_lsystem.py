@@ -119,3 +119,20 @@ def test_durations_stay_in_range():
         LSystem("F", {}).generate_notes(0, pitch_range=(60, 65))
     with pytest.raises(ValueError):
         LSystem("F", {}).generate_notes(0, duration_factor=0)
+
+
+def test_expand_refuses_before_building_oversized_text():
+    import tracemalloc
+
+    system = LSystem("F" * 1000, {"F": "F" * 100_000})
+    tracemalloc.start()
+    try:
+        with pytest.raises(ValueError):
+            system.expand(1, max_length=1_000_000)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    # Building the text would take about 100 MB.
+    assert peak < 10_000_000
+    # A text exactly at the limit is allowed.
+    assert len(LSystem("F", {"F": "FF"}).expand(3, max_length=8)) == 8

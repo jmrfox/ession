@@ -17,6 +17,7 @@ and what they do are listed in :class:`LSystem`.
 from __future__ import annotations
 
 import math
+from collections import Counter
 
 from ession.audio import Audio
 from ession.note import Note
@@ -96,13 +97,19 @@ class LSystem:
         """
         text = self.axiom
         for i in range(iterations):
-            text = "".join(self.rules.get(c, c) for c in text)
-            if len(text) > max_length:
+            # Work out the new length before building the new
+            # text, so an oversized text is never made.
+            counts = Counter(text)
+            new_length = sum(
+                len(self.rules.get(c, c)) * k for c, k in counts.items()
+            )
+            if new_length > max_length:
                 raise ValueError(
-                    f"Text reached {len(text)} characters after "
-                    f"{i + 1} rounds, more than max_length "
+                    f"Text would reach {new_length} characters "
+                    f"after {i + 1} rounds, more than max_length "
                     f"({max_length}). Use fewer iterations."
                 )
+            text = "".join(self.rules.get(c, c) for c in text)
         return text
 
     def generate_notes(
