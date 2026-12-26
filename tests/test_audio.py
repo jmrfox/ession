@@ -63,6 +63,21 @@ def test_write_then_read_round_trip(tmp_path, bit_depth, tol):
     np.testing.assert_allclose(b.data, a.data, atol=tol)
 
 
+@pytest.mark.parametrize("subtype", ["PCM_32", "DOUBLE"])
+def test_read_keeps_high_precision_files_high(tmp_path, subtype):
+    """Bug fix: 32-bit whole-number and 64-bit files used to be marked 16-bit,
+    so writing them back silently threw away precision."""
+    import soundfile as sf
+
+    path = tmp_path / "x.wav"
+    data = np.linspace(-0.9, 0.9, 500)
+    sf.write(str(path), data, SR, subtype=subtype)
+    a = Audio.read(path)
+    assert a.bit_depth == 32
+    out = a.write(tmp_path / "y.wav")
+    np.testing.assert_allclose(Audio.read(out).data[:, 0], data, atol=1e-7)
+
+
 def test_write_rejects_unknown_bit_depth(tmp_path):
     with pytest.raises(ValueError):
         Audio(np.zeros(10), SR, bit_depth=8).write(tmp_path / "x.wav")

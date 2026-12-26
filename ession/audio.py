@@ -43,12 +43,16 @@ class Audio:
 
         The bit depth (how precisely each sample is stored) is taken
         from the file, so writing the result back keeps that precision.
-        Files stored in a format other than 24-bit or 32-bit float
-        are treated as 16-bit.
+        Files with more precision than 24 bits (32-bit whole numbers or
+        64-bit decimals) are marked 32, which writes them back as 32-bit
+        float. All other files (16 bits or fewer, or compressed formats)
+        are marked 16.
         """
         data, sr = sf.read(str(path), dtype="float64")
         subtype = sf.info(str(path)).subtype
-        bit_depth = {"PCM_24": 24, "FLOAT": 32}.get(subtype, 16)
+        bit_depth = {
+            "PCM_24": 24, "PCM_32": 32, "FLOAT": 32, "DOUBLE": 32
+        }.get(subtype, 16)
         return cls(data, sr, bit_depth)
 
     @classmethod
