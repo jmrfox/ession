@@ -48,17 +48,25 @@ def bjorklund(pulses: int, steps: int) -> list[bool]:
         )
     if pulses == 0:
         return [False] * steps
+    if pulses == steps:
+        return [True] * steps
 
     front: list[list[bool]] = [[True] for _ in range(pulses)]
     back: list[list[bool]] = [
         [False] for _ in range(steps - pulses)
     ]
-    while len(back) > 1:
+    # Always pair at least once, and only then test whether
+    # the remainder is down to one group. Testing first would
+    # skip pairing when there is a single silent step, giving
+    # "xxx." for 3 over 4 instead of the published "x.xx".
+    while True:
         n = min(len(front), len(back))
         paired = [front[i] + back[i] for i in range(n)]
         # Whatever was not paired becomes the new remainder.
         leftover = front[n:] if len(front) > n else back[n:]
         front, back = paired, leftover
+        if len(back) <= 1:
+            break
     return [step for group in front + back for step in group]
 
 

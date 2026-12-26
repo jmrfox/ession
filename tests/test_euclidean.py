@@ -12,12 +12,21 @@ def as_text(pattern):
 
 # Known patterns from Toussaint (2005), "The Euclidean
 # algorithm generates traditional musical rhythms".
+# (Toussaint prints 4 over 7 as "x.xx.x.", a rotation of
+# the algorithm's own output, so it is left out here.)
 @pytest.mark.parametrize(
     "pulses, steps, expected",
     [
         (1, 4, "x..."),
         (2, 5, "x.x.."),
-        (3, 4, "xxx."),
+        (2, 3, "x.x"),
+        (3, 4, "x.xx"),
+        (5, 6, "x.xxxx"),
+        (7, 8, "x.xxxxxx"),
+        (5, 7, "x.xx.xx"),
+        (7, 12, "x.xx.x.xx.x."),
+        (9, 16, "x.xx.x.x.xx.x.x."),
+        (13, 24, "x.xx.x.x.x.x.xx.x.x.x.x."),
         (3, 8, "x..x..x."),
         (4, 9, "x.x.x.x.."),
         (5, 8, "x.xx.xx."),
