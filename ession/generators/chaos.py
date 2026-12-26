@@ -136,7 +136,8 @@ class LorenzAttractor:
         n = int(duration * sample_rate)
         traj = self.integrate(n)
         samples = traj[:, axis]
-        mx = np.max(np.abs(samples))
+        # An empty signal (duration 0) has no peak to divide by.
+        mx = np.max(np.abs(samples)) if samples.size else 0.0
         if mx > 0:
             samples = samples / mx
         return Audio.from_array(samples, sample_rate)
@@ -152,9 +153,10 @@ class LorenzAttractor:
         traj = self.integrate(n)
         left = traj[:, axes[0]]
         right = traj[:, axes[1]]
-        mx = max(
-            np.max(np.abs(left)),
-            np.max(np.abs(right)),
+        mx = (
+            max(np.max(np.abs(left)), np.max(np.abs(right)))
+            if left.size
+            else 0.0
         )
         if mx > 0:
             left = left / mx

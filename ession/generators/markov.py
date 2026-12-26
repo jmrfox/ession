@@ -19,7 +19,11 @@ class MarkovChain:
         Square matrix of transition probabilities.
         Row *i* gives the probabilities of moving from
         ``states[i]`` to each other state. Rows are
-        normalized automatically.
+        normalized automatically. A row of all zeros
+        (a state with no way out, which happens in
+        :meth:`from_sequence` when a state is only seen
+        at the end) is replaced by equal chances of
+        moving to every state, so a walk never gets stuck.
     seed:
         Random seed for reproducibility.
     """
@@ -31,7 +35,8 @@ class MarkovChain:
         seed: int | None = None,
     ) -> None:
         self.states = list(states)
-        self.matrix = np.asarray(
+        # np.array makes a copy, so the caller's matrix is never changed.
+        self.matrix = np.array(
             transition_matrix, dtype=np.float64
         )
         n = len(self.states)
@@ -41,7 +46,9 @@ class MarkovChain:
                 f"doesn't match {n} states"
             )
         row_sums = self.matrix.sum(axis=1, keepdims=True)
-        row_sums[row_sums == 0] = 1.0
+        dead_ends = row_sums[:, 0] == 0
+        self.matrix[dead_ends] = 1.0
+        row_sums[dead_ends] = n
         self.matrix = self.matrix / row_sums
         self.rng = np.random.default_rng(seed)
 

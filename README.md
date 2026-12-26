@@ -1,2 +1,152 @@
 # ession
-Sound project
+
+`ession` is a Python library for making sound with code. It builds tones from
+simple waveforms, arranges them into melodies, and generates sound and control
+signals from mathematical processes: Markov chains, random walks, cellular
+automata and chaotic systems. Everything it produces is an `Audio` object that
+holds the samples as a [NumPy](https://numpy.org) array and can be written to a
+WAV file.
+
+A few terms used below:
+
+- A **sample** is one number that gives the height of the sound wave at one
+  instant. The **sample rate** is how many samples make up one second (44,100
+  by default, the rate used on CDs).
+- **Mono** sound has one channel; **stereo** has two (left and right).
+- A **control signal** is a slowly changing series of numbers that is meant
+  to steer a setting of the sound, such as volume or pitch, rather than to be
+  heard directly.
+
+## Installing
+
+The project uses [uv](https://docs.astral.sh/uv/), a tool that manages Python
+and the packages a project needs. With uv installed, run this in the project
+folder:
+
+```sh
+uv sync
+```
+
+This creates a private Python environment in `.venv/`, installs the libraries
+`ession` depends on, and installs `ession` itself so that scripts and tests
+can import it. The project needs Python 3.12 or newer; uv downloads it if
+necessary.
+
+## What is in the library
+
+| Part | What it does |
+| --- | --- |
+| `Audio` | Holds mono or stereo samples. Reads and writes WAV files, normalizes (scales so the loudest sample reaches a chosen level), trims, joins clips end to end (`concatenate`), layers clips on top of each other (`mix`) and plots the waveform. |
+| `Note`, `rest` | One sound event: a pitch (in hertz, or a name such as `"C#4"`), a duration and an amplitude (loudness from 0 to 1). A rest is a silent note. |
+| `note_to_freq`, `parse_pitch` | Convert note names to frequencies in hertz. `A4` is 440 Hz. |
+| `Oscillator` | Turns a frequency and a duration into sound, using a sine, square, sawtooth or triangle wave or your own function. It fades each tone in and out over a few milliseconds to avoid clicks. |
+| `Sequence` | Plays a list of notes one after another at a tempo given in beats per minute. |
+| `MarkovChain` | Picks each next pitch at random, with chances that depend on the current pitch. It can learn those chances from an example melody. |
+| `BrownianMotion`, `OrnsteinUhlenbeck` | Random walks. Brownian motion wanders freely; Ornstein-Uhlenbeck is pulled back toward a central value. Both give audio or control signals. |
+| `PoissonProcess` | Produces events at random moments with a chosen average rate, as clicks or as copies of a sound scattered in time. |
+| `CellularAutomaton` | A row of on/off cells that is updated by a simple rule (Wolfram's rules 0 to 255). The grid of rows becomes a waveform, a spectrogram (a picture of which frequencies sound when) that is turned into sound, or a rhythm. |
+| `LogisticMap`, `LorenzAttractor` | Chaotic systems: simple formulas whose output never settles into a repeating pattern for some settings. They give audio or control signals; the Lorenz system can also give stereo. |
+
+## Examples
+
+Each example below is a complete script. Save it in the project folder, for
+example as `my_sound.py`, and run it with `uv run my_sound.py`. The sound
+files go into the `audio/` folder, which git ignores.
+
+### A short melody
+
+```python
+from ession import Note, Oscillator, Sequence, rest
+
+melody = Sequence(
+    notes=[Note("C4", 1), Note("E4", 1), Note("G4", 1), rest(1)],
+    tempo=120,  # beats per minute, so each beat lasts half a second
+    oscillator=Oscillator("triangle"),
+)
+audio = melody.render(repeat=2)
+print(audio)  # Audio(4.000s, 44100Hz, mono, 16-bit)
+audio.write("audio/melody.wav")
+```
+
+### A melody chosen by a Markov chain
+
+```python
+from ession import MarkovChain
+
+chain = MarkovChain(
+    states=["C3", "E3", "G3", None],  # None is a rest
+    transition_matrix=[
+        [0.1, 0.5, 0.3, 0.1],  # chances of moving from C3 to each state
+        [0.4, 0.1, 0.4, 0.1],
+        [0.5, 0.3, 0.1, 0.1],
+        [0.5, 0.2, 0.3, 0.0],
+    ],
+    seed=1,  # a fixed seed gives the same melody every time
+)
+print(chain.walk(8, start=0))
+audio = chain.generate_audio(n_steps=16, duration=0.5, tempo=100)
+audio.write("audio/markov.wav")
+```
+
+### Sound from chaos and chance
+
+```python
+from ession import (
+    Audio,
+    LorenzAttractor,
+    Oscillator,
+    PoissonProcess,
+)
+
+# Stereo sound traced out by the Lorenz system.
+lorenz = LorenzAttractor(dt=1 / 44100)
+lorenz.to_stereo(duration=2.0).write("audio/lorenz.wav")
+
+# Short high blips scattered at random moments, about 15 per second.
+blip = Oscillator("sine", attack=0.002, release=0.01).generate(880, 0.05)
+cloud = PoissonProcess(rate=15, seed=3).scatter_sound(blip, duration=3.0)
+cloud.normalize(0.9)
+
+# Layer the blips over a mono Lorenz drone. Mixed clips must have the
+# same number of channels, so the drone uses to_audio (mono), not to_stereo.
+drone = LorenzAttractor(dt=1 / 44100).to_audio(duration=3.0)
+Audio.mix(drone, cloud, levels=[0.3, 0.7]).write("audio/mix.wav")
+```
+
+### Example scripts in `scripts/`
+
+- `example_1.py` renders a repeated two-chord pattern.
+- `example_generators.py` writes one sound file from every generator.
+- `chop_audio.py`, `extract_dynamic_samples.py` and
+  `generate_from_sample.py` work on an audio file you give them. Run any of
+  them with `--help` to see how, for example
+  `uv run scripts/chop_audio.py --help`.
+
+## Running the tests
+
+The automated tests live in `tests/` and use
+[pytest](https://docs.pytest.org). Run them all with:
+
+```sh
+uv run pytest
+```
+
+Add `-v` to see each test's name. The tests check numbers, such as the pitch
+of a generated tone, the length of a rendered melody or the known first rows
+of a cellular automaton. They cannot tell whether something sounds good, so
+listening is still needed after changes to how sound is made. The tests write
+temporary files only into pytest's own temporary folders, never into this
+project.
+
+## Known limitations
+
+- `CellularAutomaton.to_spectral` warns with SciPy's "NOLA condition failed"
+  message when used with its default settings (width 256, hop length 512).
+  With those settings each frame is shorter than the gap between frames, so
+  the result has short silent gaps. A hop length smaller than the width, for
+  example `hop_length=width // 4`, avoids this.
+- `BrownianMotion.to_control` squashes an unbounded random walk into a range.
+  Over long runs the walk drifts far from zero, so the control signal sticks
+  at the top or bottom of the range. `OrnsteinUhlenbeck.to_control` does not
+  have this problem.
+- In `Sequence.render`, a `repeat` of 0 or less plays the sequence once.
