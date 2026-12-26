@@ -46,6 +46,7 @@ necessary.
 | `PoissonProcess` | Produces events at random moments with a chosen average rate, as clicks or as copies of a sound scattered in time. |
 | `CellularAutomaton` | A row of on/off cells that is updated by a simple rule (Wolfram's rules 0 to 255). The grid of rows becomes a waveform, a spectrogram (a picture of which frequencies sound when) that is turned into sound, or a rhythm. |
 | `LogisticMap`, `LorenzAttractor` | Chaotic systems: simple formulas whose output never settles into a repeating pattern for some settings. They give audio or control signals; the Lorenz system can also give stereo. |
+| `GrainCloud` | Granular synthesis: cuts very short pieces ("grains", usually 1 to 100 milliseconds) from a recording and scatters them into a new stereo texture. Grain length, pitch, where in the recording grains come from, grains per second and left-right placement can each be fixed or random within a range. A seed makes the result repeatable. |
 
 ## Examples
 
@@ -113,10 +114,44 @@ drone = LorenzAttractor(dt=1 / 44100).to_audio(duration=3.0)
 Audio.mix(drone, cloud, levels=[0.3, 0.7]).write("audio/mix.wav")
 ```
 
+### A grain cloud from a recording
+
+`GrainCloud` cuts grains from a recording and scatters them into a new
+stereo texture. Each setting is either one number or a `(low, high)` range,
+from which every grain picks its own value at random.
+
+```python
+from ession import Audio, GrainCloud
+
+source = Audio.read("audio/example_1.wav")
+cloud = GrainCloud(
+    source,
+    grain_length=(20, 80),  # milliseconds
+    pitch=(-5, 5),          # semitones; 12 semitones is one octave
+    position=(0.2, 0.6),    # where to read, from 0 (start) to 1 (end)
+    density=60,             # average grains per second
+    pan=(-0.8, 0.8),        # -1 is left, +1 is right
+    seed=1,                 # the same seed gives the same result
+)
+cloud.render(duration=10.0).write("audio/cloud.wav")
+```
+
+A grain cloud can also be made from the command line with
+`scripts/grain_cloud.py`:
+
+```sh
+uv run scripts/grain_cloud.py audio/example_1.wav audio/cloud.wav --duration 5 --grain-length 10 60 --pitch -5 5 --density 80 --seed 1
+```
+
+Pitch is changed by playing each grain faster or slower, like a tape, and a
+stereo recording is mixed down to mono before grains are cut from it. Run the
+script with `--help` to see every setting.
+
 ### Example scripts in `scripts/`
 
 - `example_1.py` renders a repeated two-chord pattern.
 - `example_generators.py` writes one sound file from every generator.
+- `grain_cloud.py` turns a recording into a grain cloud (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
   them with `--help` to see how, for example

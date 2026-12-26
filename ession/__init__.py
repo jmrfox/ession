@@ -2,6 +2,8 @@ from ession.audio import Audio
 from ession.generators import (
     BrownianMotion,
     CellularAutomaton,
+    Grain,
+    GrainCloud,
     LogisticMap,
     LorenzAttractor,
     MarkovChain,
@@ -17,6 +19,8 @@ __all__ = [
     "Audio",
     "BrownianMotion",
     "CellularAutomaton",
+    "Grain",
+    "GrainCloud",
     "LogisticMap",
     "LorenzAttractor",
     "MarkovChain",
