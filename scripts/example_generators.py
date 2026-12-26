@@ -1,3 +1,14 @@
+"""Example: render a short sound file from every generator.
+
+Run it from the project folder with:
+
+    uv run scripts/example_generators.py
+
+It writes WAV files into the ``audio/`` folder (which git ignores). This
+script is a demonstration for listening, not a test: the automated tests
+are in ``tests/`` and are run with ``uv run pytest``.
+"""
+
 import matplotlib
 matplotlib.use("Agg")
 

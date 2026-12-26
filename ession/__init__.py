@@ -3,6 +3,8 @@ from ession.generators import (
     BrownianMotion,
     CellularAutomaton,
     EuclideanRhythm,
+    Grain,
+    GrainCloud,
     LSystem,
     LogisticMap,
     LorenzAttractor,
@@ -10,6 +12,7 @@ from ession.generators import (
     OrnsteinUhlenbeck,
     PoissonProcess,
     ToneGraph,
+    bjorklund,
 )
 from ession.note import Note, rest
 from ession.oscillator import Oscillator
@@ -21,6 +24,8 @@ __all__ = [
     "BrownianMotion",
     "CellularAutomaton",
     "EuclideanRhythm",
+    "Grain",
+    "GrainCloud",
     "LSystem",
     "LogisticMap",
     "LorenzAttractor",
@@ -31,6 +36,7 @@ __all__ = [
     "PoissonProcess",
     "Sequence",
     "ToneGraph",
+    "bjorklund",
     "note_to_freq",
     "parse_pitch",
     "rest",

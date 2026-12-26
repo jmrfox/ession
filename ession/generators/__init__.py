@@ -4,6 +4,7 @@ from ession.generators.chaos import (
     LorenzAttractor,
 )
 from ession.generators.euclidean import EuclideanRhythm, bjorklund
+from ession.generators.granular import Grain, GrainCloud
 from ession.generators.lsystem import LSystem
 from ession.generators.markov import MarkovChain
 from ession.generators.stochastic import (
@@ -17,6 +18,8 @@ __all__ = [
     "BrownianMotion",
     "CellularAutomaton",
     "EuclideanRhythm",
+    "Grain",
+    "GrainCloud",
     "LSystem",
     "LogisticMap",
     "LorenzAttractor",

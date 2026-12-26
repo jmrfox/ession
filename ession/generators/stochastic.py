@@ -64,7 +64,8 @@ class BrownianMotion:
         n = int(duration * sample_rate)
         dt = 1.0 / sample_rate
         samples = self.sample(n, dt)
-        mx = np.max(np.abs(samples))
+        # An empty signal (duration 0) has no peak to divide by.
+        mx = np.max(np.abs(samples)) if samples.size else 0.0
         if mx > 0:
             samples = samples / mx
         return Audio.from_array(samples, sample_rate)
@@ -150,7 +151,8 @@ class OrnsteinUhlenbeck:
         n = int(duration * sample_rate)
         dt = 1.0 / sample_rate
         samples = self.sample(n, dt)
-        mx = np.max(np.abs(samples))
+        # An empty signal (duration 0) has no peak to divide by.
+        mx = np.max(np.abs(samples)) if samples.size else 0.0
         if mx > 0:
             samples = samples / mx
         return Audio.from_array(samples, sample_rate)
