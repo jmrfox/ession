@@ -47,6 +47,9 @@ necessary.
 | `CellularAutomaton` | A row of on/off cells that is updated by a simple rule (Wolfram's rules 0 to 255). The grid of rows becomes a waveform, a spectrogram (a picture of which frequencies sound when) that is turned into sound, or a rhythm. |
 | `LogisticMap`, `LorenzAttractor` | Chaotic systems: simple formulas whose output never settles into a repeating pattern for some settings. They give audio or control signals; the Lorenz system can also give stereo. |
 | `GrainCloud` | Granular synthesis: cuts very short pieces ("grains", usually 1 to 100 milliseconds) from a recording and scatters them into a new stereo texture. Grain length, pitch, where in the recording grains come from, grains per second and left-right placement can each be fixed or random within a range. A seed makes the result repeatable. |
+| `EuclideanRhythm`, `bjorklund` | Spread a number of beats as evenly as possible over a number of steps (3 over 8 gives `x..x..x.`), using the Bjorklund algorithm. Beats become notes and the other steps become rests. A list of pitches can be laid over the beats. |
+| `LSystem` | Rewrites a short text again and again with rules, so it grows in a self-similar (fractal) way, then reads it as a melody: play a note or rest, step up or down a scale, make notes longer or shorter, and return to an earlier pitch. |
+| `ToneGraph` | A network of pitches joined by one-way, weighted arrows. Makes melodies by a random walk (heavier arrows are more likely), the shortest or most likely route between two pitches, or an Eulerian path (a route that uses every arrow once). |
 
 ## Examples
 
@@ -147,11 +150,56 @@ Pitch is changed by playing each grain faster or slower, like a tape, and a
 stereo recording is mixed down to mono before grains are cut from it. Run the
 script with `--help` to see every setting.
 
+### Rhythms and melodies from rules
+
+```python
+from ession import Audio, EuclideanRhythm, LSystem, ToneGraph
+from ession.generators.lsystem import PENTATONIC_SCALE
+
+# A Euclidean rhythm: 3 beats spread over 8 steps.
+tresillo = EuclideanRhythm(pulses=3, steps=8)
+print(tresillo)  # x..x..x.
+tresillo.generate_audio(cycles=4, pitch="C3").write("audio/tresillo.wav")
+
+# An L-system melody. "X" only grows; F plays a note, + and - move
+# up and down the scale, / halves note length, [ and ] save and return.
+melody = LSystem(axiom="X", rules={"X": "F[+X][-/X]*F", "F": "F+"})
+melody.generate_audio(
+    iterations=3, start_pitch="C4", scale=PENTATONIC_SCALE, max_notes=64
+).write("audio/lsystem.wav")
+
+# A tone graph: arrows say which pitch may follow which, and weights
+# say how likely each move is. None is a rest.
+graph = ToneGraph(
+    [
+        ("A3", "C4", 3), ("A3", "E4", 1),
+        ("C4", "D4", 2), ("C4", "A3", 1),
+        ("D4", "E4", 2), ("E4", "A3", 2), ("E4", None, 1),
+        (None, "A3", 1),
+    ],
+    seed=7,
+)
+print(graph.shortest_path("A3", "D4"))  # ['A3', 'C4', 'D4']
+walk = graph.random_walk(20, start="A3")
+
+# Play the walk's pitches on the beats of a 5-over-8 rhythm.
+lead = EuclideanRhythm(5, 8).generate_audio(cycles=4, pitch=walk)
+bass = EuclideanRhythm(3, 8).generate_audio(cycles=4, pitch="A2")
+Audio.mix(lead, bass).normalize().write("audio/graph_over_rhythm.wav")
+```
+
+`scripts/melody_rhythm_example.py` is a longer version of this example. A
+random walk stops early if it reaches a pitch with no arrows leaving it, and
+an L-system's text can grow very fast, so use few `iterations` (or set
+`max_notes`).
+
 ### Example scripts in `scripts/`
 
 - `example_1.py` renders a repeated two-chord pattern.
 - `example_generators.py` writes one sound file from every generator.
 - `grain_cloud.py` turns a recording into a grain cloud (see above).
+- `melody_rhythm_example.py` writes Euclidean rhythm, L-system and tone
+  graph examples (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
   them with `--help` to see how, for example
