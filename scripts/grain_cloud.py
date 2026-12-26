@@ -10,13 +10,11 @@ Settings that accept a range take two numbers, low and high; each grain
 then picks its own value at random between them. Give one number for
 a fixed value.
 
-Examples (run from the repository folder). The "python -m" form is
-needed because ession is not installed as a package, so Python only
-finds it when started from the repository folder this way:
+Examples (run from the repository folder):
 
-    uv run python -m scripts.grain_cloud audio/example_1.wav audio/cloud.wav
+    uv run scripts/grain_cloud.py audio/example_1.wav audio/cloud.wav
 
-    uv run python -m scripts.grain_cloud audio/example_1.wav audio/cloud.wav \\
+    uv run scripts/grain_cloud.py audio/example_1.wav audio/cloud.wav \\
         --duration 20 --grain-length 10 40 --pitch -12 0 \\
         --position 0.3 0.4 --density 120 --pan -1 1 --seed 7
 
