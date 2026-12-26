@@ -15,10 +15,7 @@ folder (which git ignores):
 
 Run it from the project's top folder with:
 
-    uv run python -m scripts.melody_rhythm_example
-
-(``-m`` makes Python find the ``ession`` folder, because the
-project is not installed as a package.)
+    uv run scripts/melody_rhythm_example.py
 """
 
 from ession import (
