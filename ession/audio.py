@@ -39,9 +39,17 @@ class Audio:
 
     @classmethod
     def read(cls, path: str | Path) -> Self:
-        """Read an audio file into an Audio object."""
+        """Read an audio file into an Audio object.
+
+        The bit depth (how precisely each sample is stored) is taken
+        from the file, so writing the result back keeps that precision.
+        Files stored in a format other than 24-bit or 32-bit float
+        are treated as 16-bit.
+        """
         data, sr = sf.read(str(path), dtype="float64")
-        return cls(data, sr)
+        subtype = sf.info(str(path)).subtype
+        bit_depth = {"PCM_24": 24, "FLOAT": 32}.get(subtype, 16)
+        return cls(data, sr, bit_depth)
 
     @classmethod
     def silence(
@@ -138,6 +146,11 @@ class Audio:
                 raise ValueError("Channel counts must match")
         if levels is None:
             levels = [1.0] * len(clips)
+        if len(levels) != len(clips):
+            raise ValueError(
+                f"Got {len(levels)} levels for {len(clips)} clips; "
+                "give one level per clip"
+            )
         max_len = max(len(c) for c in clips)
         mixed = np.zeros((max_len, ch), dtype=np.float64)
         for clip, level in zip(clips, levels):
