@@ -215,8 +215,11 @@ class GrainCloud:
 
     def _onsets(self, duration: float, rng: np.random.Generator) -> np.ndarray:
         if self.timing == "regular":
+            # Multiply grain numbers by the spacing rather than using
+            # np.arange, whose rounding can add a grain at *duration*.
             spacing = 1.0 / self.density
-            return np.arange(0.0, duration, spacing)
+            times = np.arange(int(np.ceil(duration * self.density)) + 1) * spacing
+            return times[times < duration]
         # Random timing: draw exponential gaps until we pass the end.
         # Draw more gaps than we expect to need, then add more if short.
         expected = int(self.density * duration)

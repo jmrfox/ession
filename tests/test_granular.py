@@ -67,6 +67,15 @@ def test_regular_timing_spacing_and_count():
     np.testing.assert_allclose(np.diff(onsets), 1 / 20)
 
 
+@pytest.mark.parametrize("duration, density, count", [(8.3, 30, 249), (16.1, 30, 483), (1.1, 10, 11), (2.0, 20, 40)])
+def test_regular_timing_never_starts_a_grain_at_the_end(duration, density, count):
+    # np.arange(0, 8.3, 1/30) has a last value equal to 8.3 because of
+    # rounding, which put a grain at the very end of the output.
+    grains = GrainCloud(sine(440), density=density, timing="regular").schedule(duration)
+    assert len(grains) == count
+    assert grains[-1].onset < duration
+
+
 def test_random_timing_average_density():
     grains = GrainCloud(sine(440), density=100, seed=3).schedule(20.0)
     # A Poisson process with 2000 expected grains has a standard
