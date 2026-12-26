@@ -16,6 +16,8 @@ and what they do are listed in :class:`LSystem`.
 
 from __future__ import annotations
 
+import math
+
 from ession.audio import Audio
 from ession.note import Note
 from ession.oscillator import Oscillator
@@ -113,6 +115,8 @@ class LSystem:
         amplitude: float = 1.0,
         note_symbols: str = "FG",
         max_notes: int | None = None,
+        pitch_range: tuple[int, int] | None = (21, 108),
+        duration_range: tuple[float, float] | None = (1 / 32, 16.0),
     ) -> list[Note]:
         """Expand the text and read it as a list of Notes.
 
@@ -141,12 +145,28 @@ class LSystem:
         max_notes:
             Stop after this many notes and rests. ``None``
             means no limit.
+        pitch_range:
+            Lowest and highest allowed pitch, as MIDI note
+            numbers. The default, 21 to 108, is the range of a
+            piano. Many rules keep moving the pitch the same
+            way (``{"F": "F+F"}`` climbs hundreds of steps
+            after a few rounds), so a note that would fall
+            outside this range is moved by whole octaves until
+            it is inside. This keeps its note name (a C stays a
+            C). The range must span at least 12 semitones.
+            ``None`` means no limit.
+        duration_range:
+            Shortest and longest allowed note length, in
+            beats. Lengths outside it are set to the nearest
+            end of the range, so many ``/`` or ``*`` in a row
+            cannot make notes that are too short to hear or
+            hours long. ``None`` means no limit.
 
         Raises
         ------
         ValueError
             If the text contains a ``]`` with no matching
-            ``[`` before it.
+            ``[`` before it, or a range is invalid.
         """
         if scale is None:
             scale = list(range(12))
@@ -156,11 +176,40 @@ class LSystem:
             root_midi = note_to_midi(start_pitch)
         else:
             root_midi = int(start_pitch)
+        if pitch_range is not None:
+            low, high = pitch_range
+            if high - low < 12:
+                raise ValueError(
+                    f"pitch_range must span at least 12 "
+                    f"semitones, got {pitch_range}"
+                )
+        if not duration_factor > 0:
+            raise ValueError(
+                f"duration_factor must be positive, got {duration_factor}"
+            )
+        if duration_range is not None:
+            shortest, longest = duration_range
+            if not 0 < shortest <= longest:
+                raise ValueError(
+                    f"duration_range must be two positive "
+                    f"numbers, smallest first, got {duration_range}"
+                )
+
+        def note_length(level: int) -> float:
+            # Work from a count of "*" minus "/" rather than
+            # multiplying again and again, so long runs of
+            # either cannot overflow or round to zero.
+            exponent = level * math.log2(duration_factor)
+            exponent = max(-1000.0, min(1000.0, exponent))
+            length = duration * 2.0**exponent
+            if duration_range is not None:
+                length = max(shortest, min(longest, length))
+            return length
 
         text = self.expand(iterations)
         degree = 0
-        dur = duration
-        saved: list[tuple[int, float]] = []
+        level = 0  # number of "*" minus number of "/"
+        saved: list[tuple[int, int]] = []
         notes: list[Note] = []
 
         for c in text:
@@ -168,31 +217,35 @@ class LSystem:
                 break
             if c in note_symbols:
                 midi = root_midi + _degree_to_semitones(degree, scale)
+                if pitch_range is not None:
+                    midi = _fold_into_range(midi, low, high)
                 notes.append(
                     Note(
                         pitch=midi_to_freq(midi),
-                        duration=dur,
+                        duration=note_length(level),
                         amplitude=amplitude,
                     )
                 )
             elif c == ".":
-                notes.append(Note(pitch=None, duration=dur))
+                notes.append(
+                    Note(pitch=None, duration=note_length(level))
+                )
             elif c == "+":
                 degree += 1
             elif c == "-":
                 degree -= 1
             elif c == "*":
-                dur *= duration_factor
+                level += 1
             elif c == "/":
-                dur /= duration_factor
+                level -= 1
             elif c == "[":
-                saved.append((degree, dur))
+                saved.append((degree, level))
             elif c == "]":
                 if not saved:
                     raise ValueError(
                         "Found ']' without a matching '[' before it"
                     )
-                degree, dur = saved.pop()
+                degree, level = saved.pop()
         return notes
 
     def generate_audio(
@@ -205,6 +258,8 @@ class LSystem:
         amplitude: float = 1.0,
         note_symbols: str = "FG",
         max_notes: int | None = None,
+        pitch_range: tuple[int, int] | None = (21, 108),
+        duration_range: tuple[float, float] | None = (1 / 32, 16.0),
         tempo: float = 120.0,
         oscillator: Oscillator | None = None,
         sample_rate: int = Audio.DEFAULT_SAMPLE_RATE,
@@ -226,6 +281,8 @@ class LSystem:
             amplitude=amplitude,
             note_symbols=note_symbols,
             max_notes=max_notes,
+            pitch_range=pitch_range,
+            duration_range=duration_range,
         )
         seq = Sequence(
             notes=notes,
@@ -248,3 +305,12 @@ def _degree_to_semitones(degree: int, scale: list[int]) -> int:
     """
     octave, index = divmod(degree, len(scale))
     return 12 * octave + scale[index]
+
+
+def _fold_into_range(midi: int, low: int, high: int) -> int:
+    """Move ``midi`` by whole octaves until it is in ``low..high``."""
+    if midi > high:
+        midi -= 12 * math.ceil((midi - high) / 12)
+    elif midi < low:
+        midi += 12 * math.ceil((low - midi) / 12)
+    return midi

@@ -88,3 +88,34 @@ def test_generate_audio_has_expected_length():
     )
     assert abs(len(audio) - 8000) <= 8
     assert abs(audio.data).max() > 0
+
+
+def test_pitches_stay_in_range_by_octaves():
+    # "F+F" climbs one semitone per "+"; after 8 rounds the
+    # last note is 255 semitones above C4, far above hearing.
+    notes = LSystem("F", {"F": "F+F"}).generate_notes(8, start_pitch="C4")
+    freqs = [n.frequency for n in notes]
+    assert min(freqs) >= note_to_freq("A0") - 1e-9
+    assert max(freqs) <= note_to_freq("C8") + 1e-9
+    # Folding keeps the note name: 255 semitones above C4
+    # is a D#, and the folded note is a D# too.
+    top = LSystem("F" + "+" * 255 + "F", {}).generate_notes(
+        0, start_pitch="C4"
+    )[-1]
+    assert top.frequency == pytest.approx(note_to_freq("D#7"))
+    # With no limit the climb is kept.
+    free = LSystem("F" + "+" * 60 + "F", {}).generate_notes(
+        0, start_pitch="C4", pitch_range=None
+    )[-1]
+    assert free.frequency == pytest.approx(note_to_freq("C9"))
+
+
+def test_durations_stay_in_range():
+    notes = LSystem("F" + "/" * 2000 + "F" + "*" * 4000 + "F", {}).generate_notes(
+        0, duration=0.5
+    )
+    assert [n.duration for n in notes] == [0.5, 1 / 32, 16.0]
+    with pytest.raises(ValueError):
+        LSystem("F", {}).generate_notes(0, pitch_range=(60, 65))
+    with pytest.raises(ValueError):
+        LSystem("F", {}).generate_notes(0, duration_factor=0)
