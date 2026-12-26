@@ -16,7 +16,7 @@ def test_add_edge_and_nodes():
     assert g.successors("C4") == {"E4": 3.0}
 
 
-@pytest.mark.parametrize("weight", [0, -1, float("nan")])
+@pytest.mark.parametrize("weight", [0, -1, float("nan"), float("inf")])
 def test_weights_must_be_positive(weight):
     with pytest.raises(ValueError):
         ToneGraph().add_edge("C4", "D4", weight)

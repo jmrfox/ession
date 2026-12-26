@@ -79,11 +79,12 @@ class ToneGraph:
         """Add an edge from ``a`` to ``b``.
 
         If that edge already exists, its weight is replaced,
-        not added to. The weight must be greater than zero.
+        not added to. The weight must be a finite number
+        greater than zero.
         """
-        if not weight > 0:
+        if not (weight > 0 and math.isfinite(weight)):
             raise ValueError(
-                f"Edge weight must be positive, got {weight}"
+                f"Edge weight must be positive and finite, got {weight}"
             )
         self.add_node(a)
         self.add_node(b)
