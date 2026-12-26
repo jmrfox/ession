@@ -182,6 +182,25 @@ def test_source_too_short_raises():
         cloud.grain_samples(one_grain(length=50))
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_short_source_fails_for_every_seed_not_just_unlucky_ones(seed):
+    # 60 ms source, grains up to 80 ms: some grains fit and some do not.
+    # Before the fix, only the seeds that happened to draw a long grain
+    # raised an error.
+    cloud = GrainCloud(sine(440, seconds=0.06), grain_length=(10, 80), density=5, seed=seed)
+    with pytest.raises(ValueError, match="too short"):
+        cloud.render(0.5)
+
+
+def test_source_just_long_enough_renders():
+    # 401 samples hold a 50 ms grain (400 samples) at +0 semitones but
+    # not at +1 semitone.
+    src = Audio(np.ones(401), SR)
+    GrainCloud(src, grain_length=50, seed=0).render(0.2)
+    with pytest.raises(ValueError, match="too short"):
+        GrainCloud(src, grain_length=50, pitch=(0, 1), seed=0).render(0.2)
+
+
 # ── Panning and placement in the output ─────────────────────────
 
 

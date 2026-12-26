@@ -87,7 +87,7 @@ class GrainCloud:
     source:
         The recording to cut grains from. It must be longer than the
         source slice of the longest, highest-pitched grain; otherwise
-        :meth:`render` raises a ``ValueError`` naming the grain.
+        :meth:`render` raises a ``ValueError`` before making any sound.
     grain_length:
         Grain length in milliseconds, one value or a ``(low, high)``
         range. Must be between 1 and 1000 ms; 1 to 100 ms is the usual
@@ -242,7 +242,20 @@ class GrainCloud:
             hold). Overlapping grains add together and can exceed 1.0,
             which would distort when written to a file, so scaling is
             on by default. ``None`` leaves the level unchanged.
+
+        Raises ``ValueError`` before making any sound if the source is
+        too short for the longest grain at the highest pitch that the
+        settings allow, so the result never depends on which grains the
+        seed happens to draw.
         """
+        longest = self.grain_length[1]
+        highest = self.pitch[1]
+        if not self._fits(longest, highest):
+            raise ValueError(
+                f"source is too short ({len(self._mono) / self.sample_rate * 1000:.1f} ms) "
+                f"for the longest grain the settings allow: {longest:.1f} ms "
+                f"at {highest:+.1f} semitones"
+            )
         return self.render_grains(
             self.schedule(duration), duration, normalize=normalize
         )
@@ -282,11 +295,7 @@ class GrainCloud:
         """
         sr = self.sample_rate
         src = self._mono
-        n = max(2, int(round(grain.length / 1000.0 * sr)))
-        # Playing a slice faster raises the pitch. A ratio of 2.0 (one
-        # octave up) reads twice as many source samples into n outputs.
-        ratio = 2.0 ** (grain.pitch / 12.0)
-        span = (n - 1) * ratio  # source samples covered by the grain
+        n, ratio, span = self._slice(grain.length, grain.pitch)
         if span > len(src) - 1:
             raise ValueError(
                 f"source is too short ({len(src) / sr * 1000:.1f} ms) for a "
@@ -304,6 +313,18 @@ class GrainCloud:
         samples = src[i0] * (1.0 - frac) + src[i0 + 1] * frac
         window = tukey(n, alpha=self.fade) if self.fade > 0 else np.ones(n)
         return samples * window * grain.amplitude
+
+    def _slice(self, length_ms: float, pitch: float) -> tuple[int, float, float]:
+        """Return (output samples, read speed, source samples covered)."""
+        n = max(2, int(round(length_ms / 1000.0 * self.sample_rate)))
+        # Playing a slice faster raises the pitch. A ratio of 2.0 (one
+        # octave up) reads twice as many source samples into n outputs.
+        ratio = 2.0 ** (pitch / 12.0)
+        return n, ratio, (n - 1) * ratio
+
+    def _fits(self, length_ms: float, pitch: float) -> bool:
+        """True if a grain of this length and pitch fits in the source."""
+        return self._slice(length_ms, pitch)[2] <= len(self._mono) - 1
 
     def __repr__(self) -> str:
         return (
