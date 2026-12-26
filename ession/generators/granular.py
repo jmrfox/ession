@@ -296,8 +296,12 @@ class GrainCloud:
         start = min(start, len(src) - 1 - span)  # keep the slice inside
         # Read the slice at fractional positions with linear
         # interpolation (a straight line between neighbouring samples).
-        read_at = start + np.arange(n) * ratio
-        samples = np.interp(read_at, np.arange(len(src)), src)
+        # Only the samples next to each read position are touched, so
+        # the cost depends on the grain's length, not the source's.
+        read_at = np.minimum(start + np.arange(n) * ratio, len(src) - 1)
+        i0 = np.minimum(read_at.astype(np.int64), len(src) - 2)
+        frac = read_at - i0
+        samples = src[i0] * (1.0 - frac) + src[i0 + 1] * frac
         window = tukey(n, alpha=self.fade) if self.fade > 0 else np.ones(n)
         return samples * window * grain.amplitude
 

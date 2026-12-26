@@ -154,6 +154,22 @@ def test_position_reads_from_the_right_part_of_the_source():
     assert np.all(quiet.data == 0)
 
 
+@pytest.mark.parametrize("pitch", [-12.3, -1.0, 0.0, 0.7, 5.0, 19.0])
+@pytest.mark.parametrize("position", [0.0, 0.37, 1.0])
+def test_grain_reading_matches_linear_interpolation(pitch, position):
+    # Compare against numpy's own linear interpolation over the whole
+    # source, which is what the grain reader must reproduce.
+    src = np.random.default_rng(0).standard_normal(3000)
+    cloud = GrainCloud(Audio(src, SR), fade=0.0)
+    grain = one_grain(length=30, pitch=pitch, position=position)
+    n = 240
+    ratio = 2 ** (pitch / 12)
+    span = (n - 1) * ratio
+    start = min(position * (len(src) - 1), len(src) - 1 - span)
+    expected = np.interp(start + np.arange(n) * ratio, np.arange(len(src)), src)
+    np.testing.assert_allclose(cloud.grain_samples(grain), expected, atol=1e-12)
+
+
 def test_grain_near_end_of_source_is_moved_to_fit():
     cloud = GrainCloud(sine(440, seconds=0.1))
     g = cloud.grain_samples(one_grain(length=50, position=1.0, pitch=12))
