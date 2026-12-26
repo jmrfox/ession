@@ -250,11 +250,22 @@ def test_grain_is_placed_at_its_onset_and_cut_at_the_end():
         dict(fade=1.5),
         dict(timing="sometimes"),
         dict(amplitude=-1),
+        dict(pitch=float("nan")),
+        dict(grain_length=(10, float("nan"))),
+        dict(amplitude=float("inf")),
+        dict(density=float("inf")),
+        dict(density=float("nan")),
     ],
 )
 def test_bad_settings_raise(kwargs):
     with pytest.raises(ValueError):
         GrainCloud(sine(440), **kwargs)
+
+
+@pytest.mark.parametrize("duration", [0, -1, float("nan"), float("inf")])
+def test_bad_duration_raises(duration):
+    with pytest.raises(ValueError, match="duration"):
+        GrainCloud(sine(440), seed=0).schedule(duration)
 
 
 # ── Command-line script ─────────────────────────────────────────

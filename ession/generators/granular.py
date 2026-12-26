@@ -156,8 +156,10 @@ class GrainCloud:
         self.position = _check_setting("position", position, 0.0, 1.0)
         self.pan = _check_setting("pan", pan, -1.0, 1.0)
         self.amplitude = _check_setting("amplitude", amplitude, 0.0, None)
-        if not density > 0:
-            raise ValueError(f"density must be greater than 0, got {density}")
+        if not (np.isfinite(density) and density > 0):
+            raise ValueError(
+                f"density must be a finite number greater than 0, got {density}"
+            )
         if not 0.0 <= fade <= 1.0:
             raise ValueError(f"fade must be between 0 and 1, got {fade}")
         if timing not in ("random", "regular"):
@@ -187,8 +189,10 @@ class GrainCloud:
         grain starts before *duration*. A grain that starts near the
         end may extend past *duration*; :meth:`render` cuts it off.
         """
-        if not duration > 0:
-            raise ValueError(f"duration must be greater than 0, got {duration}")
+        if not (np.isfinite(duration) and duration > 0):
+            raise ValueError(
+                f"duration must be a finite number greater than 0, got {duration}"
+            )
         rng = np.random.default_rng(self.seed)
         onsets = self._onsets(duration, rng)
         n = len(onsets)
@@ -352,6 +356,8 @@ def _check_setting(
         lo, hi = float(value[0]), float(value[1])
     else:
         lo = hi = float(value)
+    if not (np.isfinite(lo) and np.isfinite(hi)):
+        raise ValueError(f"{name} must be a finite number, got {value}")
     if lo > hi:
         raise ValueError(f"{name} range has low > high: {value}")
     if low is not None and lo < low:
