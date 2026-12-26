@@ -57,6 +57,18 @@ def test_stereo_source_is_accepted():
     assert out.channels == 2 and np.any(out.data != 0)
 
 
+def test_stereo_source_is_averaged_to_mono():
+    # Left at 1.0 and right at 0.0 average to 0.5. Reading only one
+    # channel would give 1.0 or 0.0 instead.
+    src = Audio(np.stack([np.ones(SR), np.zeros(SR)], axis=1), SR)
+    cloud = GrainCloud(src, fade=0.0)
+    np.testing.assert_allclose(cloud.grain_samples(one_grain(length=20)), 0.5)
+    # Opposite channels cancel out completely.
+    opposite = Audio(np.stack([sine(440).data[:, 0], -sine(440).data[:, 0]], axis=1), SR)
+    silent = GrainCloud(opposite, seed=0).render(0.5, normalize=None)
+    assert np.all(silent.data == 0)
+
+
 # ── Schedule: density, timing and setting ranges ────────────────
 
 
