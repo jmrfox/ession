@@ -2,11 +2,14 @@ from ession.audio import Audio
 from ession.generators import (
     BrownianMotion,
     CellularAutomaton,
+    EuclideanRhythm,
+    LSystem,
     LogisticMap,
     LorenzAttractor,
     MarkovChain,
     OrnsteinUhlenbeck,
     PoissonProcess,
+    ToneGraph,
 )
 from ession.note import Note, rest
 from ession.oscillator import Oscillator
@@ -17,6 +20,8 @@ __all__ = [
     "Audio",
     "BrownianMotion",
     "CellularAutomaton",
+    "EuclideanRhythm",
+    "LSystem",
     "LogisticMap",
     "LorenzAttractor",
     "MarkovChain",
@@ -25,6 +30,7 @@ __all__ = [
     "OrnsteinUhlenbeck",
     "PoissonProcess",
     "Sequence",
+    "ToneGraph",
     "note_to_freq",
     "parse_pitch",
     "rest",

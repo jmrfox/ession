@@ -30,14 +30,14 @@
 
 ## Generators — Graph-Based
 
-- [ ] **Tone graphs** — Directed weighted graph of pitches. Random walks, shortest paths, Eulerian paths as melodies.
+- [x] **Tone graphs** — Directed weighted graph of pitches. Random walks, shortest paths, Eulerian paths as melodies.
 - [ ] **Signal flow graphs** — DAG of DSP nodes (oscillators, filters, mixers, delays). Modular synth in code.
 - [ ] **Spectral graphs** — Graph Laplacian eigenvalues as frequency components of drones.
 
 ## Generators — Pure Math
 
-- [ ] **L-systems** — Fractal string rewriting interpreted as musical instructions (pitch shifts, duration changes).
-- [ ] **Euclidean rhythms** — Bjorklund algorithm for beat patterns.
+- [x] **L-systems** — Fractal string rewriting interpreted as musical instructions (pitch shifts, duration changes).
+- [x] **Euclidean rhythms** — Bjorklund algorithm for beat patterns.
 - [ ] **Number theory sequences** — Prime gaps, Fibonacci, Collatz trajectories as pitch sequences.
 - [ ] **Exotic Fourier synthesis** — Timbres from Weierstrass functions, Dirichlet series, zeta function zeros as harmonics.
 - [ ] **Iterated function systems** — Fractal point sets as time-frequency pairs.
