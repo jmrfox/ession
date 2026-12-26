@@ -3,6 +3,7 @@ from ession.generators.chaos import (
     LogisticMap,
     LorenzAttractor,
 )
+from ession.generators.granular import Grain, GrainCloud
 from ession.generators.markov import MarkovChain
 from ession.generators.stochastic import (
     BrownianMotion,
@@ -13,6 +14,8 @@ from ession.generators.stochastic import (
 __all__ = [
     "BrownianMotion",
     "CellularAutomaton",
+    "Grain",
+    "GrainCloud",
     "LogisticMap",
     "LorenzAttractor",
     "MarkovChain",

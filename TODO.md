@@ -50,7 +50,7 @@
 
 ## Granular / Microsound
 
-- [ ] **Grain cloud engine** — Chop audio into tiny grains (1-100ms), scatter with controlled params (pitch, position, density, pan).
+- [x] **Grain cloud engine** — Chop audio into tiny grains (1-100ms), scatter with controlled params (pitch, position, density, pan). See `ession.generators.GrainCloud` and `scripts/grain_cloud.py`.
 - [ ] **Concatenative synthesis** — Corpus of micro-sounds, stitch by similarity metrics.
 
 ## Sample Support
