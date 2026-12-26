@@ -188,10 +188,22 @@ class GrainCloud:
         Grains are returned in order of their start time, and every
         grain starts before *duration*. A grain that starts near the
         end may extend past *duration*; :meth:`render` cuts it off.
+
+        Raises ``ValueError`` if the source is too short for the longest
+        grain at the highest pitch that the settings allow, so the
+        result never depends on which grains the seed happens to draw.
         """
         if not (np.isfinite(duration) and duration > 0):
             raise ValueError(
                 f"duration must be a finite number greater than 0, got {duration}"
+            )
+        longest = self.grain_length[1]
+        highest = self.pitch[1]
+        if not self._fits(longest, highest):
+            raise ValueError(
+                f"source is too short ({len(self._mono) / self.sample_rate * 1000:.1f} ms) "
+                f"for the longest grain the settings allow: {longest:.1f} ms "
+                f"at {highest:+.1f} semitones"
             )
         rng = np.random.default_rng(self.seed)
         onsets = self._onsets(duration, rng)
@@ -251,18 +263,8 @@ class GrainCloud:
             on by default. ``None`` leaves the level unchanged.
 
         Raises ``ValueError`` before making any sound if the source is
-        too short for the longest grain at the highest pitch that the
-        settings allow, so the result never depends on which grains the
-        seed happens to draw.
+        too short for the settings; see :meth:`schedule`.
         """
-        longest = self.grain_length[1]
-        highest = self.pitch[1]
-        if not self._fits(longest, highest):
-            raise ValueError(
-                f"source is too short ({len(self._mono) / self.sample_rate * 1000:.1f} ms) "
-                f"for the longest grain the settings allow: {longest:.1f} ms "
-                f"at {highest:+.1f} semitones"
-            )
         return self.render_grains(
             self.schedule(duration), duration, normalize=normalize
         )
