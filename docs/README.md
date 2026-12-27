@@ -32,6 +32,7 @@ This guide explains every feature of `ession` in two ways at once: as a tool for
 15. [The loop lab](15-loop-lab.md): cut one recording into pieces, order them in seven ways, and make new loops.
 16. [The loop lab page](16-loop-lab-page.md): the same in the browser, where you can hear and exclude single pieces, compare variations and keep the best.
 17. [The auto kit](17-auto-kit.md): an automatic drum kit with fixed roles, still in development.
+18. [Neural data](18-neural-data.md): recordings from the brain steer a loop, an experiment.
 
 If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 and 15 first. If you want loops at once, start with page 16 (in the browser) or page 15 (with one command).
 

@@ -282,6 +282,8 @@ bottom of the page's settings. See [page 17](docs/17-auto-kit.md).
   graph examples (see above).
 - `loop_lab.py` cuts one sound file into pieces and makes new loops (see above).
 - `loop_lab_gui.py` opens the loop lab as a page in the browser (see above).
+- `neuro_fetch.py` and `neuro_loops.py` steer a loop with recordings from the brain,
+  an experiment explained on [page 18 of the guide](docs/18-neural-data.md).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
   them with `--help` to see how, for example
