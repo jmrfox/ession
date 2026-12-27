@@ -13,7 +13,13 @@ from ession.looplab.analysis import resample
 from ession.looplab.cutting import PieceSet
 from ession.looplab.output import MP3_NOTE
 from ession.looplab.render import exact_tempo
-from ession.looplab.slicer import SliceSettings, SliceVariation, key_remark, variation_settings
+from ession.looplab.slicer import (
+    SliceSettings,
+    SliceVariation,
+    key_remark,
+    project_tempo,
+    variation_settings,
+)
 
 
 def credit_of(audio: Audio) -> dict[str, str]:
@@ -87,8 +93,11 @@ def write_slices(
         "kind": "slices",
         "source": material.name,
         "source_credit": credit,
+        "source_timing": material.timing,
         "source_tempo": material.tempo,
         "source_tempo_origin": material.tempo_origin,
+        "source_tempo_estimate": material.judgement.text() if material.judgement else None,
+        "project_tempo_origin": project_tempo(settings.tempo, [material])[1],
         "preset": preset,
         "settings": {
             **settings.values(), "format": fmt,
@@ -143,13 +152,13 @@ def render_slices_page(summary: dict) -> str:
     text = credit.get("comment") or credit.get("artist")
     credit_html = f"<p>Source credit: {e(text)}</p>" if text else ""
     tempo = summary["source_tempo"]
-    tempo_text = f"{tempo:.2f} BPM ({summary['source_tempo_origin']})" if tempo else "none found"
+    tempo_text = f"{tempo:.2f} BPM ({summary['source_tempo_origin']})" if tempo else summary["source_tempo_origin"]
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Loops from {e(summary['source'])}</title><style>{PAGE_STYLE}</style></head><body>
 <h1>Loops from {e(summary['source'])}</h1>
-<p>Source tempo: {e(tempo_text)}. The recording was cut into
+<p>Source tempo: {e(tempo_text)}. Project tempo: {e(summary['project_tempo_origin'])}. The recording was cut into
 {len(summary['cut']['pieces'])} pieces. Seed {summary['settings']['seed']}. Every setting is
 in <a href="loops.json">loops.json</a>.</p>
 <p>Every player repeats its loop. A browser can leave a tiny gap where a loop starts again, so

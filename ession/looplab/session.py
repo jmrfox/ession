@@ -28,18 +28,34 @@ from matplotlib.figure import Figure
 from ession.audio import Audio
 from ession.looplab.analysis import SourceAnalysis, analyze, with_tempo
 from ession.looplab.autokit_cli import default_out_dir, fit_mp3
-from ession.looplab.cutting import Material, PieceSet, prepare
+from ession.looplab.cutting import Material, PieceSet, describe_timing, prepare
+from ession.looplab.interaction import (
+    InteractionSettings,
+    RecordingSettings,
+    common_rate,
+    make_interactions,
+)
+from ession.looplab.interaction_output import (
+    mp3_rate,
+    render_interactions_page,
+    write_interactions,
+)
 from ession.looplab.output import render_page, write_loops
 from ession.looplab.pitch_track import note_name
 from ession.looplab.render import LoopSettings, make_loops, style_tempo
 from ession.looplab.slice_output import credit_of, render_slices_page, write_slices
-from ession.looplab.slicer import SliceSettings, cut_for, key_remark, make_slices
+from ession.looplab.slicer import SliceSettings, key_remark, make_slices
 
 PROJECT = Path(__file__).resolve().parents[2]
 """The project folder. Typed paths that are not complete start here."""
 
 DEFAULT_FAVOURITES = PROJECT / "audio" / "favourites"
 """Where favourites are saved by default. Git ignores ``audio/``."""
+
+PAGES = {
+    "slices": render_slices_page, "interaction": render_interactions_page, None: render_page
+}
+"""The function that draws the listening page of each kind of set."""
 
 BAND_NAMES = {"low": "Low", "mid": "Middle", "high": "High"}
 BAND_COLOURS = {"low": "#257de0", "mid": "#f47230", "high": "#00b894"}
@@ -203,7 +219,7 @@ def save_favourite(favourite: Favourite, destination: Path) -> Path:
     Returns the folder. Nothing that already exists is overwritten.
     """
     entry, summary = favourite.entry, favourite.loops.summary
-    stem = default_out_dir(Path(summary["source"])).name
+    stem = summary.get("folder_name") or default_out_dir(Path(summary["source"])).name
     # A folder name with a full stop (147.4) is fine on every system.
     name = (
         f"{stem}_{entry['style']}_{entry['tempo']:g}bpm"
@@ -215,8 +231,7 @@ def save_favourite(favourite: Favourite, destination: Path) -> Path:
             shutil.copy2(favourite.loops.folder / file, folder / file)
         own = {**summary, "variations": [entry]}
         (folder / "loops.json").write_text(json.dumps(own, indent=2), encoding="utf-8")
-        page = render_slices_page if own.get("kind") == "slices" else render_page
-        (folder / "index.html").write_text(page(own), encoding="utf-8")
+        (folder / "index.html").write_text(PAGES[own.get("kind")](own), encoding="utf-8")
     except OSError:
         shutil.rmtree(folder, ignore_errors=True)  # only the folder made above
         raise
@@ -318,11 +333,14 @@ def draw_source(analysis: SourceAnalysis) -> Figure:
 
 
 def open_part(
-    source: Source, tempo: float | None, start: float | None, end: float | None
+    source: Source, tempo: float | None, start: float | None, end: float | None,
+    timing: str = "auto", tightness: float = 0.5,
 ) -> Material:
-    """The chosen part of a source. 0 or an empty field means "automatic"
+    """The chosen part of a source. 0 or an empty field means "measure it"
     for the tempo and "until the end" for ``end``."""
-    return prepare(source.audio, source.name, tempo or None, start or 0.0, end or None)
+    return prepare(
+        source.audio, source.name, tempo or None, start or 0.0, end or None, timing, tightness
+    )
 
 
 def slice_settings(values: dict[str, object], excluded: tuple[int, ...] = ()) -> SliceSettings:
@@ -356,6 +374,38 @@ def make_slice_set(
     return LoopSet(int(folder.name.rpartition("_")[2]), folder, summary)
 
 
+def interaction_settings(
+    values: dict[str, object], recipes: list[SliceSettings], volumes: list[float]
+) -> InteractionSettings:
+    """Turn the controls for several recordings into checked settings.
+
+    ``values`` holds the controls of the interactions and of the project.
+    ``recipes`` holds how each recording is cut, ordered and treated.
+    """
+    settings = InteractionSettings(recordings=[
+        RecordingSettings(r.cut, r.order, r.treat, r.excluded, float(volume or 0))
+        for r, volume in zip(recipes, volumes, strict=True)
+    ])
+    for name, value in values.items():
+        if value is None and name not in ("tempo", "bars", "seed", "rate"):
+            raise ValueError(f"The field {name} is empty.")
+        settings.set(name, 0 if value is None else value)
+    settings.validate()
+    return settings
+
+
+def make_interaction_set(
+    sets: list[PieceSet], settings: InteractionSettings, fmt: str, work: Path, preset: str = ""
+) -> LoopSet:
+    """Make a set of variations from several recordings in a new folder."""
+    if fmt == "mp3":
+        settings.rate = mp3_rate(common_rate(sets, settings))
+    made = make_interactions(sets, settings)
+    folder = new_folder(work, "set", always_number=True)
+    summary = write_interactions(made, folder, sets, settings, fmt, preset)
+    return LoopSet(int(folder.name.rpartition("_")[2]), folder, summary)
+
+
 def write_preview(material: Material, work: Path) -> Path:
     """Write the chosen part of the source for the browser to play.
 
@@ -371,8 +421,7 @@ def piece_view(pieces: PieceSet, preview: Path, number: int) -> str:
     m, sr = pieces.material, pieces.material.sample_rate
     beats = []
     if m.tempo:
-        period = 60.0 / m.tempo * sr
-        beats = [round(b / sr, 5) for b in np.arange(m.first_beat % period, len(m.audio), period)]
+        beats = [round(b / sr, 5) for b in m.grid_lines(4, pieces.offset).tolist()]
     return json.dumps({
         "id": number,
         "file": preview.as_posix(),
@@ -395,11 +444,12 @@ def piece_view(pieces: PieceSet, preview: Path, number: int) -> str:
 def describe_pieces(pieces: PieceSet, settings: SliceSettings) -> str:
     """What was read and cut, as Markdown text for the page."""
     m = pieces.material
-    tempo = f"{m.tempo:.2f} BPM, {m.tempo_origin}" if m.tempo else "none found"
     lines = [
         f"**{m.name}**: {m.audio.duration:.2f} seconds, {m.sample_rate} samples per second. "
-        f"Tempo: {tempo}. The recording is cut into **{len(pieces)} pieces**."
+        f"Timing: {describe_timing(m)}. The recording is cut into **{len(pieces)} pieces**."
     ]
+    if m.judgement:
+        lines.append(m.judgement.text())
     credit = credit_of(m.audio)
     if credit:
         lines.append(f"Credit in the file: {credit.get('comment') or credit['artist']}")

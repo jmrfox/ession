@@ -72,6 +72,10 @@ class OrderSettings:
     """Chance that an event gets another piece when the phrase repeats."""
     tightness: float = 0.0
     """How far events move to the nearest sixteenth note (0 to 1)."""
+    even: float = 1.0
+    """Only for loose timing or no tempo, in the recording's own rhythm.
+    loose: 1 puts every tracked beat on a beat of the project, 0 keeps the
+    drift. none: how far each piece moves to the nearest sixteenth note."""
     swing: float = 0.0
     """How late every second sixteenth note is, as a share of a step."""
     rests: float = 0.0
@@ -96,7 +100,7 @@ class OrderSettings:
             raise ValueError(f"Unknown order {self.method!r}; use one of {tuple(ORDERS)}")
         if self.rhythm not in RHYTHMS:
             raise ValueError(f"Unknown rhythm {self.rhythm!r}; use one of {tuple(RHYTHMS)}")
-        for name in ("change", "alike", "evolve", "tightness", "swing", "rests", "accent"):
+        for name in ("change", "alike", "evolve", "even", "tightness", "swing", "rests", "accent"):
             if not 0 <= getattr(self, name) <= 1:
                 raise ValueError(f"order.{name} must be between 0 and 1")
         for name, low, high in (
@@ -234,13 +238,42 @@ def _palette(chooser: Chooser, size: int, rng: np.random.Generator) -> list[int]
 
 def time_ratio(pieces: PieceSet, grid: Grid) -> float:
     """Samples of the loop per sample of the recording, so that a beat of
-    the recording lasts a beat of the loop. 1 without a source tempo."""
+    the recording lasts a beat of the loop. It is 1 for a recording without
+    a tempo, which is never played faster or slower to fit a beat."""
     m = pieces.material
     return 4 * grid.step * m.tempo / (60.0 * m.sample_rate) if m.tempo else 1.0
 
 
-def source_slots(pieces: PieceSet, grid: Grid, length: float) -> list[tuple[float, float, int]]:
+def _snapped(
+    slots: list[tuple[float, float, int]], pieces: PieceSet, step: int, length: float
+) -> list[tuple[float, float, int]]:
+    """The slots on the nearest sixteenth notes of the project.
+
+    If several pieces fall on one sixteenth note, the loudest one stays.
+    Each piece then has the time until the next one.
+    """
+    level = [p.level_db for p in pieces.pieces]
+    at: dict[int, int] = {}
+    last = int(length // step) - 1
+    for start, _, number in slots:
+        place = min(int(round(start / step)), last)
+        if place not in at or level[number] > level[at[place]]:
+            at[place] = number
+    places = sorted(at)
+    return [
+        (float(a * step), float((b - a) * step), at[a])
+        for a, b in zip(places, [*places[1:], last + 1])
+    ]
+
+
+def source_slots(
+    pieces: PieceSet, grid: Grid, length: float, even: float = 1.0
+) -> list[tuple[float, float, int]]:
     """The cut points of the recording as ``(start, length, piece)``.
+
+    ``even`` matters to loose timing, where it evens out the drift, and to
+    a recording without a tempo, whose pieces have no grid of their own. At
+    1 they are put on the grid of the project (:func:`_snapped`).
 
     The recording is repeated if it is shorter than ``length``. Each
     repeat starts on a beat. The loop starts with the piece that contains
@@ -252,22 +285,40 @@ def source_slots(pieces: PieceSet, grid: Grid, length: float) -> list[tuple[floa
     timed = [p for p in pieces.pieces if not p.extra]
     # A cut within 20 milliseconds of the beat belongs to it. Otherwise the
     # beat lies inside a piece.
-    first = min((p.start for p in timed), key=lambda start: abs(start - m.first_beat))
-    if abs(first - m.first_beat) > 0.02 * m.sample_rate:
-        first = max((p.start for p in timed if p.start <= m.first_beat), default=first)
+    beat_one = m.first_beat + pieces.offset
+    first = min((p.start for p in timed), key=lambda start: abs(start - beat_one))
+    if abs(first - beat_one) > 0.02 * m.sample_rate:
+        first = max((p.start for p in timed if p.start <= beat_one), default=first)
     timed = [p for p in timed if p.start >= first]
     beat = 4 * grid.step
-    beats = (len(m.audio) - first) * ratio / beat
+
+    def place(sample: int) -> float:
+        """Where a moment of the recording lies in the loop."""
+        plain = (sample - first) * ratio
+        if m.beats is None:
+            return plain
+        # The tracked beats are stretched one by one onto the project's beats.
+        number, zero = m.beat_of(np.array([sample, first]) - pieces.offset)
+        return plain + even * (float(number - zero) * beat - plain)
+
+    beats = place(len(m.audio)) / beat
     period = beat * max(1, round(beats) if m.is_loop else int(np.ceil(beats - 0.02)))
     out = []
     for turn in range(int(np.ceil(length / period))):
         for i, p in enumerate(timed):
-            start = turn * period + (p.start - first) * ratio
+            start = turn * period + place(p.start)
             if start >= length - 1:
                 break
             # Until the next cut point. Grains overlap and last as long as they are.
-            span = p.length * ratio
+            span = place(p.end) - place(p.start)
             out.append((start, min(span, length - start), p.number))
+    if m.tempo is None and even == 1:
+        return _snapped(out, pieces, grid.step, length)
+    if m.tempo is None and even:
+        def moved(at: float) -> float:
+            return at + even * (min(round(at / grid.step) * grid.step, length) - at)
+
+        out = [(moved(a), max(moved(a + span) - moved(a), 1.0), number) for a, span, number in out]
     return out
 
 
@@ -420,7 +471,7 @@ def _phrase_events(
             events.append(Event(at, min(size, length - at), piece))
             at += size
         return events
-    slots = source_slots(rhythm, grid, length)
+    slots = source_slots(rhythm, grid, length, s.even)
     if s.method == "original" and rhythm is chooser.pieces:
         return [Event(*slot) for slot in slots]
     silent = {p.number for p in rhythm.pieces if p.silent}
