@@ -348,7 +348,7 @@ def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.
     frequency bands, by 4 decibels at sensitivity 1, 10 at 0.5 and 16 at
     0. Steady noise and drones are full of small peaks, and this second
     test rejects most of them. Each position is then moved back to where
-    the sound begins to rise.
+    the sound begins to rise (see :func:`_rise_start`).
     """
     mono, sr = material.mono, material.sample_rate
     hop = 256
@@ -367,7 +367,11 @@ def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.
         strength, pre_max=near, post_max=near, pre_avg=wide, post_avg=wide,
         delta=needed, wait=max(1, int(shortest_ms / 1000 * sr / hop)),
     )
-    level = _level(mono, max(2, int(0.002 * sr)))
+    width = max(2, int(0.002 * sr))
+    level = _level(mono, width)
+    # The difference between neighbouring samples is weak for low sounds, so
+    # here a bright hit stands out from the tail of a low one.
+    bright = _level(np.diff(mono, prepend=mono[:1]), width)
     loudest = level.max()
     back, ahead, margin = int(0.03 * sr), int(0.02 * sr), int(EDGE_SECONDS * sr)
     found = []
@@ -376,18 +380,31 @@ def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.
         a, b = max(0, middle - back), min(len(mono), middle + ahead)
         if b - a < 2:
             continue
-        part = level[a:b]
-        top_at = int(np.argmax(part))
-        if part[top_at] < loudest * 10 ** (SILENT_DB / 20):
+        if level[a:b].max() < loudest * 10 ** (SILENT_DB / 20):
             continue
-        before = part[: top_at + 1]
-        limit = before.min() + 0.1 * (part[top_at] - before.min())
-        below = np.flatnonzero(before <= limit)
-        position = a + (int(below[-1]) if len(below) else 0)
+        # The tail of a low sound swings so slowly that its level has gaps,
+        # which look like the start of a hit. Then the bright part decides.
+        early = int(0.01 * sr) if middle >= back else 0
+        clearer = _contrast(bright[a:b], early) > _contrast(level[a:b], early) + 0.1
+        position = a + _rise_start((bright if clearer else level)[a:b])
         found.append(position if position > 2 * margin else 0)
     rise = 4.0 + 12.0 * (1.0 - sensitivity)
     found = [p for p in found if _rise(material, p) >= rise]
     return _spaced(found, len(mono), shortest_ms / 1000 * sr)
+
+
+def _rise_start(level: np.ndarray) -> int:
+    """Where a level begins to rise to its top: the last moment at which
+    a tenth of the way from its lowest value was not yet passed."""
+    before = level[: int(np.argmax(level)) + 1]
+    below = np.flatnonzero(before <= before.min() + 0.1 * (before[-1] - before.min()))
+    return int(below[-1]) if len(below) else 0
+
+
+def _contrast(level: np.ndarray, early: int) -> float:
+    """How far the top stands above the first ``early`` samples, which come
+    before the hit: 1 is out of silence, 0 or less is no rise at all."""
+    return 1.0 - float(level[:early].max() / (level.max() + 1e-12)) if early else 1.0
 
 
 def _rise(material: Material, position: int) -> float:
@@ -481,8 +498,9 @@ def _boundaries(
             raise ValueError("The beat grid is too fine for this tempo.")
         first = material.first_beat % width
         points = np.round(np.arange(first, n - 0.5 * width, width)).astype(int)
-        if first > 0.25 * width:
-            points = np.concatenate([[0], points])
+        # A sound shorter than half a piece has no grid point of its own.
+        if first > 0.25 * width or len(points) == 0:
+            points = np.concatenate([[0], points]).astype(int)
         # Every piece is as long as the grid, except an incomplete last one.
         ends = np.minimum(np.append(points[1:], points[-1] + int(round(width))), n)
         return list(zip(points.tolist(), ends.tolist())), notes

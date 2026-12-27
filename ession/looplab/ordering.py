@@ -243,13 +243,19 @@ def source_slots(pieces: PieceSet, grid: Grid, length: float) -> list[tuple[floa
     """The cut points of the recording as ``(start, length, piece)``.
 
     The recording is repeated if it is shorter than ``length``. Each
-    repeat starts on a beat.
+    repeat starts on a beat. The loop starts with the piece that contains
+    the first beat, so that the first hit is never lost. Pieces before it
+    (usually silence) are left out.
     """
     m = pieces.material
     ratio = time_ratio(pieces, grid)
-    timed = [p for p in pieces.pieces if p.start >= m.first_beat and not p.extra]
-    first = m.first_beat if timed else 0
-    timed = timed or [p for p in pieces.pieces if not p.extra]
+    timed = [p for p in pieces.pieces if not p.extra]
+    # A cut within 20 milliseconds of the beat belongs to it. Otherwise the
+    # beat lies inside a piece.
+    first = min((p.start for p in timed), key=lambda start: abs(start - m.first_beat))
+    if abs(first - m.first_beat) > 0.02 * m.sample_rate:
+        first = max((p.start for p in timed if p.start <= m.first_beat), default=first)
+    timed = [p for p in timed if p.start >= first]
     beat = 4 * grid.step
     beats = (len(m.audio) - first) * ratio / beat
     period = beat * max(1, round(beats) if m.is_loop else int(np.ceil(beats - 0.02)))
@@ -465,13 +471,20 @@ def arrange(
             e = replace(e, start=offset + e.start, length=min(e.length, grid.length - offset - e.start))
             events.append(exchanged(e, s.evolve, evolve_rng) if turn else e)
 
+    def moved(time: float) -> float:
+        nearest = round(time / grid.step)
+        time += s.tightness * (nearest * grid.step - time)
+        return time + s.swing * grid.step * (nearest % 2)
+
     out = []
     for e in events:
         skip, quieter = rest_rng.random() < s.rests, accent_rng.random()
-        nearest = round(e.start / grid.step)
-        start = e.start + s.tightness * (nearest * grid.step - e.start)
-        if nearest % 2:
-            start += s.swing * grid.step
+        start = moved(e.start)
+        # The next event moves too, so the time until it changes. Two events
+        # that are pulled to the same moment keep their lengths.
+        length = moved(e.start + e.length) - start
+        if length < 0.1 * grid.step:
+            length = e.length
         if not skip:
-            out.append(replace(e, start=start, gain=1.0 - s.accent * quieter))
+            out.append(replace(e, start=start, length=length, gain=1.0 - s.accent * quieter))
     return out

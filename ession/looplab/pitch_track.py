@@ -68,6 +68,9 @@ class PitchTrack:
 def track_pitch(mono: np.ndarray, sample_rate: int, hop_seconds: float = 0.01) -> PitchTrack:
     """Follow the pitch of a one-channel sound with the YIN method."""
     x = librosa.resample(mono.astype(np.float32), orig_sr=sample_rate, target_sr=TRACK_RATE)
+    # Silence is judged against the loudest sample, so that the volume of the
+    # file does not matter.
+    x = x / (np.abs(x).max() or 1.0)
     longest = int(TRACK_RATE / LOWEST_HZ) + 2
     shortest = int(TRACK_RATE / HIGHEST_HZ)
     hop = max(1, int(round(hop_seconds * TRACK_RATE)))
@@ -90,7 +93,7 @@ def track_pitch(mono: np.ndarray, sample_rate: int, hop_seconds: float = 0.01) -
         mean = np.cumsum(diff[:, 1:], axis=1) / lags
         norm = np.ones_like(diff)
         norm[:, 1:] = diff[:, 1:] / np.maximum(mean, 1e-12)
-        norm[energy[:, 0] < 1e-7 * WINDOW] = 1.0  # quieter than -70 dB
+        norm[energy[:, 0] < 1e-7 * WINDOW] = 1.0  # 70 dB below the peak
         inner = norm[:, 1:-1]
         dip = (inner <= norm[:, :-2]) & (inner <= norm[:, 2:])
         dip[:, : shortest - 1] = False
