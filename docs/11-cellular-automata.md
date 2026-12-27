@@ -4,7 +4,7 @@ Previous: [Random walks](10-random-walks.md) · [Index](README.md) · Next: [Cha
 
 ## The idea
 
-Take a row of cells, each either on (1) or off (0). To make the next row, look at each cell and its two neighbours, and use a fixed rule to decide whether the cell is on or off. Repeat this, and write the rows below each other. This is a **cellular automaton**. Very small rules can make surprisingly rich pictures: regular, fractal, or apparently random. There is no chance involved, because the same first row always gives the same picture.
+Take a row of cells, each either on (1) or off (0). To make the next row, look at each cell and its two neighbours, and use a fixed rule to decide whether the cell is on or off. Repeat this, and write the rows below each other. This is a **cellular automaton**. Very small rules can make surprisingly rich pictures: regular, fractal (the same shape repeated at smaller and smaller sizes), or apparently random. There is no chance involved, because the same first row always gives the same picture.
 
 `CellularAutomaton` makes the picture and turns it into sound in three ways: as a waveform, as a picture of frequencies, or as a rhythm.
 
@@ -32,7 +32,7 @@ The code treats the row as a ring: the last cell is a neighbour of the first. **
 
 ### Four rules worth knowing
 
-- **Rule 90** sets each cell to 1 when exactly one of its neighbours is 1. From one live cell it draws the Sierpinski triangle, a fractal. The number of live cells varies strongly from row to row, so its density "breathes".
+- **Rule 90** sets each cell to 1 when exactly one of its neighbours is 1. From one live cell it draws the Sierpinski triangle, a fractal. The number of live cells varies strongly from row to row, so its density "breathes". **Limitation:** if the width is a power of two, such as the default 256, the pattern from one live cell erases itself when its two edges meet. Every row from generation $W/2$ onwards is empty (I checked this for widths of 64, 128 and 256). At the default width, `to_waveform` therefore holds a constant value after 0.74 seconds, which is silence. Use another width, such as 200 or 257, or a random start.
 - **Rule 30** looks random in the middle and has diagonal stripes on its left side.
 - **Rule 54** makes a regular weave.
 - **Rule 110** produces regular backgrounds with moving, colliding shapes. Cook proved that it can carry out any computation, if it is given a suitable starting row.
@@ -45,7 +45,7 @@ $$f = \frac{f_s}{W}.$$
 
 The default width of 256 gives 172 Hz. To aim for a note, choose $W = f_s / f$, rounded. The timbre comes from the pattern in the row, and it changes as the rows change.
 
-**Limitation:** if most cells are off, most samples are $-1$. The wave is then far from centred on zero. I measured an average of $-0.91$ for rule 90 with 200 generations. This offset is inaudible, but it uses up level and causes a click at the start and end. Subtract the average, as the example does.
+**Limitation:** if most cells are off, most samples are $-1$. The wave is then far from centred on zero. I measured an average of $-0.91$ for rule 90 with 200 generations of 256 cells, of which the last 72 are empty. This offset is inaudible, but it uses up level and causes a click at the start and end. Subtract the average, as the example does.
 
 ### Way 2: `to_spectral`
 
