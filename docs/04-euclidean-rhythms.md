@@ -93,7 +93,7 @@ Audio.mix(kick, bass, tick, levels=[1.0, 0.6, 0.15]).normalize(0.9).write(
 
 [Page 13](13-working-with-recordings.md) shows how to place a recorded drum hit on the pulses instead of a tone.
 
-## Harsh but organized
+## Structure
 
 A Euclidean pattern contains no randomness at all, so it is a safe frame for very rough sounds. Some starting points:
 

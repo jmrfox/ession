@@ -115,7 +115,7 @@ print(len(grains), "grains,", n, "samples")
 
 The tail (0.1 seconds) must be at least as long as the longest grain (0.09 seconds).
 
-## Harsh but organized
+## Structure
 
 A cloud with every setting at a wide range is close to noise, and different sources start to sound alike. To keep it organized, let only one or two settings vary, and choose their values from a musical set.
 

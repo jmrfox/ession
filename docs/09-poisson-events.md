@@ -95,7 +95,7 @@ for bar in range(4):
 Audio(out).normalize(0.9).write("audio/docs/09_grid.wav")
 ```
 
-## Harsh but organized
+## Structure
 
 - **Choose once, then repeat.** Random choice followed by exact repetition sounds composed. The second half of the example does this. Change the seed every 4 or 8 bars for a new pattern.
 - **Keep the free version in the background.** Quiet, irregular crackle behind a strict kick makes the kick sound more regular by contrast.

@@ -1,6 +1,6 @@
 # 13. Working with recordings
 
-Previous: [Chaos](12-chaos.md) · [Index](README.md) · Next: [Harsh but organized](14-harsh-but-organized.md)
+Previous: [Chaos](12-chaos.md) · [Index](README.md) · Next: [Structure](14-structure.md)
 
 This page covers the smaller command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. The largest script, which makes finished loops, has [its own page](15-loop-lab.md). Every script reads a file that you name and writes its results to other files. **Limitation:** `chop_audio.py`, `generate_from_sample.py` and `grain_cloud.py` replace existing files without asking. The one exception is that `grain_cloud.py`, where you choose the output name, refuses to replace the recording that it reads. Run each one from the project folder, and add `--help` to see all settings.
 
@@ -114,7 +114,7 @@ print(len(loop), "samples;", 4 * 16 * 4725, "expected")
 
 The fade-in of 3 milliseconds softens the attack of a drum slightly. If your clip already starts at silence, use `fade=0.0005`.
 
-## Harsh but organized
+## Structure
 
 - Take all layers from one recording: a hit for the kick, a chopped loop for the break, and a grain cloud for the background. They share a character, so the result holds together even when each layer is rough.
 - Choose the material by ear, and let the rules arrange it. A generator cannot tell whether an excerpt is good.

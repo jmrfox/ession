@@ -1,4 +1,4 @@
-# 14. Harsh but organized: combining the parts
+# 14. Structure: combining the parts
 
 Previous: [Working with recordings](13-working-with-recordings.md) · [Index](README.md) · Next: [The loop lab](15-loop-lab.md)
 
