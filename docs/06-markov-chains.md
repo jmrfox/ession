@@ -20,11 +20,11 @@ Let there be $S$ states. The **transition matrix** $P$ has one row and one colum
 
 $$P_{ij} = \Pr(X_{t+1} = j \mid X_t = i), \quad \sum_{j=1}^{S} P_{ij} = 1.$$
 
-Here $X_t$ is the state at step $t$. You may give the code any positive weights, because it divides each row by its sum. So `[1, 5, 3, 1]` and `[0.1, 0.5, 0.3, 0.1]` mean the same. **Limitation:** negative weights are not checked when the chain is created. They cause an error only later, when a walk uses that row.
+Here $X_t$ is the state at step $t$. You may give the code any weights that are zero or positive, because it divides each row by its sum. So `[1, 5, 3, 1]` and `[0.1, 0.5, 0.3, 0.1]` mean the same. **Limitation:** negative weights are not checked when the chain is created. Usually they cause an error only later, when a walk uses that row. In some cases there is no error at all: a row whose weights add up to zero, such as `[1, -1]`, is silently replaced by equal chances.
 
 ### What happens in the long run
 
-The chance of moving from $i$ to $j$ in exactly $t$ steps is the entry in row $i$ and column $j$ of $P^t$, the matrix multiplied by itself. If every state can be reached from every other, and the chain is not locked into a fixed cycle, then the share of time spent in each state settles to values $\pi_1, \dots, \pi_S$ that do not depend on the start. They solve
+The chance of moving from $i$ to $j$ in exactly $t$ steps is the entry in row $i$ and column $j$ of $P^t$, the matrix multiplied by itself. If every state can be reached from every other, then the share of time spent in each state settles to values $\pi_1, \dots, \pi_S$ that do not depend on the start. They solve
 
 $$\pi_j = \sum_{i=1}^{S} \pi_i P_{ij}, \quad \sum_{i=1}^{S} \pi_i = 1.$$
 
@@ -58,7 +58,7 @@ This choice of $P$ gives the observed melody the highest probability (it is the 
 
 - `walk(n_steps, start)` returns a list of states. `start` is the position in the list `states` (0 for the first), not a pitch. Without it, the start is random, with all states equally likely.
 - `generate_notes` and `generate_audio` turn a walk into notes of equal length. **Limitation:** the chain chooses pitches only. All durations and volumes are the same. To add rhythm, pass the walk to `EuclideanRhythm` as its `pitch` list.
-- **Difference from the textbook:** a row of zeros has no valid probabilities. The code replaces it with equal chances for every state, including the state itself. This happens in `from_sequence` when a state is seen only at the end of the melody, and it can create moves that your melody never made.
+- **Difference from the textbook:** a row of zeros has no valid probabilities. The code replaces it with equal chances for every state, including the state itself. This happens in `from_sequence` when a state is seen only at the end of the melody, or never. It can create moves that your melody never made.
 - In `from_sequence`, moves that involve a pitch missing from `states` are ignored.
 - **Limitation:** the chain remembers only one step. It copies the typical moves of a melody, but not its phrases or form. If each state stands for a whole bar or drum pattern instead of one note, one step of memory reaches much further.
 - The chain keeps its random number generator, so a second `walk` on the same object gives a different result. Create a new chain with the same `seed` to repeat the first one.

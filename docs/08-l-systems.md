@@ -79,7 +79,7 @@ audio.normalize(0.9).write("audio/docs/08_lsystem.wav")
 
 ## Example 2: a rhythm that never settles into a loop
 
-The rules `F` → `F.` and `.` → `.F` turn each step into a pair: itself, then its opposite. The result is known as the **Thue–Morse sequence**. After $t$ rounds it has $2^t$ steps, and exactly half of them are notes. It never plays the same block three times in a row, so it has structure without a fixed pulse. (I checked this property by computer for the first 1,024 steps.)
+The rules `F` → `F.` and `.` → `.F` turn each step into a pair: itself, then its opposite. The result is known as the **Thue–Morse sequence**. After $t$ rounds it has $2^t$ steps, and from the first round onwards exactly half of them are notes. It never plays the same block three times in a row, so it has structure without a fixed pulse. (I checked this property by computer for the first 1,024 steps.)
 
 ```python
 from ession import Audio, EuclideanRhythm, LSystem, Oscillator

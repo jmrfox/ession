@@ -2,7 +2,7 @@
 
 Previous: [Chaos](12-chaos.md) · [Index](README.md) · Next: [Harsh but organized](14-harsh-but-organized.md)
 
-This page covers the command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. Every script reads a file that you name and writes new files, so your original is never changed. Run each one from the project folder, and add `--help` to see all settings.
+This page covers the command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. Every script reads a file that you name and writes its results to other files. **Limitation:** the scripts replace existing files without asking, so for `grain_cloud.py`, where you choose the output name, do not give the name of your original. Run each one from the project folder, and add `--help` to see all settings.
 
 ## Cutting a loop into equal pieces: `chop_audio.py`
 
@@ -12,7 +12,7 @@ This page covers the command-line scripts that start from a sound file, and show
 uv run scripts/chop_audio.py audio/example_1.wav 16
 ```
 
-This writes 16 files to `audio/example_1/`. With $K$ pieces of a clip that lasts $d$ seconds, piece $i$ (counting from 0) runs from $i d / K$ to $(i + 1) d / K$. The pieces join without gaps. Running it again replaces the files.
+This writes 16 files to `audio/example_1/`. With $K$ pieces of a clip that lasts $d$ seconds, piece $i$ (counting from 0) runs from $i d / K$ to $(i + 1) d / K$. The pieces join without gaps. Running it again replaces files with the same names. If you ask for fewer pieces the second time, the extra files from the first time stay in the folder.
 
 **Limitation:** the pieces are musical steps only if the file is an exact loop. A one-bar loop cut into 16 gives sixteenth notes. A file with silence at the start or a cut-off end gives pieces that drift away from the beat, so trim it first.
 
@@ -38,13 +38,13 @@ The script scores excerpts that start every quarter of an excerpt length. It the
 
 ## Applying generators to a file: `generate_from_sample.py`
 
-This script makes up to six new versions of a file, one per method.
+This script makes up to six new versions of a file, one per method. It writes them to `audio/example_1_generated/`, named after the input file.
 
 ```sh
 uv run scripts/generate_from_sample.py audio/example_1.wav -g poisson lorenz --duration 4 --seed 1
 ```
 
-The table describes what the code does. In three cases this differs from what the script's own help text suggests.
+The table describes what the code does. For `ca` and `logistic`, this differs from what the script's own help text says.
 
 | Name | What it does | What to expect |
 | --- | --- | --- |

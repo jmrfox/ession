@@ -86,7 +86,7 @@ $$f \approx \frac{\Delta f_s}{0.75}, \quad \text{so choose} \quad \Delta = \frac
 
 I tested the formula with targets of 55 and 110 Hz, and measured 54.0 and 109.3 Hz.
 
-**Limitation:** the setting `dt=1/44100`, which the project's README and example script use, gives a main frequency of about 1.3 Hz. That is far below the lowest pitch that people hear (about 20 Hz). In a 3-second test, only about 0.1% of the signal's power was above 20 Hz. It is a good speed for a control signal, but as sound it is almost silent. The right side of the figure compares it with a step chosen for 55 Hz. The default `dt=0.01` gives about 590 Hz.
+**Limitation:** the setting `dt=1/44100`, which the project's README and example script use, gives a main frequency of about 1.3 Hz. That is far below the lowest pitch that people hear (about 20 Hz). In a 3-second test, at most about 0.1% of the signal's power was above 20 Hz, and most of that came from the sudden start and end of the clip. It is a good speed for a control signal, but as sound it is almost silent. The right side of the figure compares it with a step chosen for 55 Hz. The default `dt=0.01` gives about 590 Hz.
 
 **Limitation:** the pitch is only approximate, because each loop takes a slightly different time. A larger `dt` is also less accurate, and a much larger one makes the calculation fail.
 

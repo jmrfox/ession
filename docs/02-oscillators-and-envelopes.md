@@ -41,7 +41,7 @@ $$\mathrm{sawtooth}(\varphi) = -\frac{2}{\pi} \sum_{k = 1, 2, 3, \dots} \frac{\s
 
 $$\mathrm{triangle}(\varphi) = \frac{8}{\pi^2} \sum_{k = 1, 3, 5, \dots} \frac{\cos(k \varphi)}{k^2}.$$
 
-The sawtooth has every harmonic, so it sounds full and bright. The square has only the odd ones, so it sounds hollow. The triangle's harmonics fall as $1/k^2$, so it sounds much softer.
+The set of frequencies in a sound, with the strength of each, is called its **spectrum**. The sawtooth has every harmonic, so it sounds full and bright. The square has only the odd ones, so it sounds hollow. The triangle's harmonics fall as $1/k^2$, so it sounds much softer.
 
 ### Aliasing
 

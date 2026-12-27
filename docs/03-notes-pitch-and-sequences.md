@@ -8,7 +8,7 @@ A `Note` is one event: a pitch, a duration and an amplitude (volume). A **rest**
 
 ## Why a musician would use it
 
-A sequence is the code version of a step sequencer or a piano roll. Because it is an ordinary Python list, you can reverse it, repeat part of it, or replace every fourth note, and then render it again at once.
+A sequence is the code version of a step sequencer (a device that plays a short loop of equal steps) or a piano roll (a chart in music software, with time from left to right and pitch from bottom to top). Because it is an ordinary Python list, you can reverse it, repeat part of it, or replace every fourth note, and then render it again at once.
 
 ## The mathematics of pitch
 

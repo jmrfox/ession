@@ -15,7 +15,7 @@ You can choose the two separately. This table is a rough guide, not a law:
 
 | | Predictable in time | Unpredictable in time |
 | --- | --- | --- |
-| **Smooth spectrum** | a sine-wave arpeggio | soft random tones |
+| **Smooth spectrum** | a sine-wave arpeggio (the notes of a chord played one after another) | soft random tones |
 | **Rough spectrum** | distorted break, industrial techno | random noise bursts |
 
 The lower left cell is the target for the styles this library is meant to serve. The generators on the earlier pages mostly control order in time. Distortion, dense grains and automaton waveforms control the spectrum.
@@ -128,7 +128,7 @@ print(piece)
 
 Things to change first:
 
-- **The source.** The supplied file is a plain synthetic melody. A real drum break makes far more difference than any setting.
+- **The source.** The supplied file is a plain synthetic melody. A real drum break makes far more difference than any setting. Change the `2.0` in `source.trim(0.0, 2.0)` to the length of one bar of your break in seconds. **Limitation:** the slices are cut to fit the new tempo but never stretched, so if your break is faster than `TEMPO`, there is a short silence after every slice.
 - **The highest value of `eps`** (0.6). Around 0.2 it sounds like fills. Around 0.8 the break falls apart in the middle.
 - **The seed.** Make ten versions with ten seeds, and keep the best.
 - **The random choice itself.** `rng.integers(STEPS)` picks any slice. Choosing only among slices that hold a snare or a kick keeps more of the groove.
