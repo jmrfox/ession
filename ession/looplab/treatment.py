@@ -40,7 +40,7 @@ EFFECTS = {
     "stretch": Effect("Stretch", "up to (times longer)", 1, 8, 2,
                       "Makes the piece longer without changing its pitch."),
     "stutter": Effect("Quick repeats", "repeats", 2, 16, 3,
-                      "Plays the start of the piece several times within its slot."),
+                      "Plays the start of the piece several times before the next piece starts."),
     "distortion": Effect("Distortion", "drive (decibels)", 0, 48, 18,
                          "Flattens the peaks, which adds overtones and sounds harsh."),
     "crush": Effect("Coarser sound", "amount", 0, 1, 0.5,
@@ -62,9 +62,9 @@ EFFECTS = {
 FITS = {
     "whole": "Play the whole piece, also over the next one",
     "cut": "Stop when the next piece starts",
-    "stretch": "Stretch to the slot, keeping the pitch",
-    "speed": "Play faster or slower to fill the slot (changes the pitch)",
-    "fill": "Repeat the piece until the slot is full",
+    "stretch": "Stretch it to fit, keeping the pitch",
+    "speed": "Play it faster or slower to fit (changes the pitch)",
+    "fill": "Repeat it until the next piece starts",
 }
 
 
@@ -217,16 +217,17 @@ def treat(
     raw: np.ndarray, sr: int, settings: TreatSettings,
     chosen: dict[str, tuple[float, float]], slot: int, step: int,
     fade: int, edge: int, semitones: float = 0.0, ring_hz: float | None = None,
-) -> np.ndarray:
-    """Return the piece as it is played.
+) -> tuple[np.ndarray, int]:
+    """Return the piece as it is played, and how many samples of it come
+    before its real start (the fade in).
 
-    ``raw`` is the unfaded piece with ``edge`` more samples at its end,
+    ``raw`` is the unfaded piece with ``edge`` more samples before it,
     ``chosen`` comes from :func:`draw`, ``slot`` is the time until the
     next event and ``step`` a sixteenth note, both in samples.
     ``semitones`` is the move within the key and ``ring_hz`` the pitch
     of the piece, if it has one.
     """
-    x = raw
+    x, natural = raw, len(raw)
     semitones = semitones + settings.transpose
     if "pitch" in chosen:
         reach, u = chosen["pitch"]
@@ -243,7 +244,12 @@ def treat(
     x = stretched(x, sr, times, semitones)
     if "reverse" in chosen:
         x = x[::-1]
-    x = _fit(x, sr, settings.fit, slot, edge)
+    if settings.fit in ("stretch", "speed"):
+        x = _fit(x, sr, settings.fit, slot, edge)
+        lead = round(edge * len(x) / natural)
+    else:
+        lead = round(edge * len(x) / natural)
+        x = _fit(x, sr, settings.fit, slot, edge)
     if "stutter" in chosen:
         repeats = int(round(chosen["stutter"][0]))
         part = max(8, slot // repeats)
@@ -292,4 +298,4 @@ def treat(
     if "level" in chosen:
         reach, u = chosen["level"]
         x = x * 10 ** (-reach * u / 20)
-    return x
+    return x, lead

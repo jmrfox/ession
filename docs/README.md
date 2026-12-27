@@ -29,8 +29,9 @@ This guide explains every feature of `ession` in two ways at once: as a tool for
 
 13. [Working with recordings](13-working-with-recordings.md): the command-line scripts, and placing clips on a beat grid.
 14. [Structure](14-structure.md): how to combine the parts into rough music with a clear order, with a complete example.
-15. [The loop lab](15-loop-lab.md): from one recording to finished breakbeat and techno loops with one command.
-16. [The loop lab page](16-loop-lab-page.md): make loops from a recording, listen to them and keep the best ones, all in the browser.
+15. [The loop lab](15-loop-lab.md): cut one recording into pieces, order them in seven ways, and make new loops.
+16. [The loop lab page](16-loop-lab-page.md): the same in the browser, where you can hear and exclude single pieces, compare variations and keep the best.
+17. [The auto kit](17-auto-kit.md): an automatic drum kit with fixed roles, still in development.
 
 If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 and 15 first. If you want loops at once, start with page 16 (in the browser) or page 15 (with one command).
 
@@ -38,9 +39,10 @@ If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 
 
 | I want to... | Page |
 | --- | --- |
-| get finished loops from one recording | [15](15-loop-lab.md) |
-| get finished loops from a recording without writing code | [16](16-loop-lab-page.md) |
-| cut up a drum loop and reorder it | [13](13-working-with-recordings.md), [14](14-structure.md) |
+| get new loops from one recording | [15](15-loop-lab.md) |
+| get new loops from a recording without writing code | [16](16-loop-lab-page.md) |
+| cut up a drum loop or a bass line and reorder it | [15](15-loop-lab.md), [16](16-loop-lab-page.md) |
+| make percussion from one single sound | [15](15-loop-lab.md), [16](16-loop-lab-page.md) |
 | get a rhythm from two numbers | [4](04-euclidean-rhythms.md) |
 | turn a recording into a background texture | [5](05-grain-clouds.md) |
 | get variations of a riff that I like | [6](06-markov-chains.md), [7](07-tone-graphs.md) |

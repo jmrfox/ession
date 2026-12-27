@@ -113,7 +113,8 @@ function pick(i, sound) {
   if (!p.whole && (p.start < from || p.start > from + span())) {
     from = Math.max(0, Math.min(data.seconds - span(), p.start - span() / 4));
   }
-  if (sound) play(p.start, p.end, data.fade);
+  // The fade in lies before the piece, so that its attack stays whole.
+  if (sound) play(Math.max(0, p.start - 0.002), p.end, data.fade);
   refresh();
 }
 

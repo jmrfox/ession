@@ -269,7 +269,7 @@ def _controls() -> dict[str, gr.components.Component]:
             slider("order.swing", "Swing", 0, 0.7, 0.05,
                    "How late every second sixteenth note is, as a share of its length.")
     with gr.Accordion("What to do to each piece (nothing by default)", open=False):
-        choice("treat.fit", "If a piece is longer or shorter than its slot", FITS)
+        choice("treat.fit", "If a piece is longer or shorter than the time until the next one", FITS)
         slider("treat.transpose", "Move all pieces (semitones)", -48, 48, 1, "12 is one octave.")
         choice("treat.pitch_method", "When the pitch changes",
                {"keep": "Keep the length", "tape": "Change the length too, like a tape"},

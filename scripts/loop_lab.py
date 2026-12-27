@@ -1,4 +1,4 @@
-"""Turn one sound file into loops to layer in Audacity.
+"""Cut one sound file into pieces and make new loops from them.
 
     uv run scripts/loop_lab.py my_sample.wav
 

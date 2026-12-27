@@ -10,10 +10,12 @@ Terms used here:
   and the sounds from another.
 
 Nothing is filtered, shortened or added here. A piece contains exactly
-what the recording contains between its cut points. Only the first and
-last 2 milliseconds are faded, because a sound that starts or stops
-suddenly makes a click. Two neighbouring pieces overlap during this
-fade and their volumes add up to one, so pieces that are played in
+what the recording contains between its cut points. Only its edges are
+faded, because a sound that starts or stops suddenly makes a click. The
+fade in uses the 2 milliseconds *before* the piece, so the attack of a
+hit is not touched. The fade out uses the last 2 milliseconds of the
+piece, so nothing of the next hit is heard. Neighbouring pieces overlap
+there and their volumes add up to one, so pieces that are played in
 their original order give back the recording.
 """
 
@@ -106,8 +108,11 @@ class Material:
     tempo_origin: str
     first_beat: int = 0
     is_loop: bool = False
-    """True if the material lasts a whole number of beats, so that its
-    end can lead into its start."""
+    """True if the material lasts a whole number of beats."""
+    abrupt: bool = False
+    """True if the sound starts so suddenly that it needs a fade in."""
+    joins: bool = False
+    """True if it is a loop whose end leads smoothly into its start."""
     notes: list[str] = field(default_factory=list)
     _pitch: PitchTrack | None = None
     _bands: np.ndarray | None = None
@@ -185,19 +190,24 @@ class PieceSet:
         return edge
 
     def raw(self, number: int) -> np.ndarray:
-        """The piece and the few samples after it that its end fade uses."""
+        """The piece, and before it the few samples that its fade in uses."""
         piece = self.pieces[number]
         data = self.material.audio.data
         edge = int(EDGE_SECONDS * self.material.sample_rate)
-        out = data[piece.start : piece.end + edge]
-        missing = piece.length + edge - len(out)
-        if missing > 0:
-            more = data[:missing] if self.material.is_loop else np.zeros((missing, 2))
-            out = np.concatenate([out, more])
-        return out.copy()
+        first = piece.start - edge
+        if first >= 0:
+            return data[first : piece.end].copy()
+        if self.material.joins:
+            return np.concatenate([data[first:], data[: piece.end]])
+        out = np.concatenate([np.zeros((-first, 2)), data[: piece.end]])
+        if self.material.abrupt:
+            size = min(edge, len(out) + first)
+            out[-first : size - first] *= (np.arange(size) / size)[:, None]
+        return out
 
     def sound(self, number: int) -> np.ndarray:
-        """The piece as it is played, with its short fades."""
+        """The piece as it is played. It starts one short fade
+        (:data:`EDGE_SECONDS`) before ``piece.start``."""
         return faded(self.raw(number), self.fade)
 
     def distances(self, number: int) -> np.ndarray:
@@ -288,6 +298,8 @@ def prepare(
         part = resample(part, 44100)
     part = part.to_stereo()
     material = Material(part, name, tempo, "set by hand" if tempo else "none found", notes=notes)
+    ordinary = np.percentile(np.abs(np.diff(part.data, axis=0)).max(axis=1), 99)
+    material.abrupt = bool(np.abs(part.data[0]).max() > ordinary)
     hits = find_hits(material, 0.5, 60.0)
     if tempo is None:
         stated = tempo_in_name(name)
@@ -303,6 +315,10 @@ def prepare(
         period = 60.0 / material.tempo * part.sample_rate
         beats = len(part) / period
         material.is_loop = round(beats) >= 4 and abs(beats - round(beats)) < 0.02
+        # A jump from the last to the first sample would click, so the end
+        # only runs into the start if that jump is an ordinary one.
+        jump = np.abs(part.data[0] - part.data[-1]).max()
+        material.joins = material.is_loop and bool(jump <= ordinary)
         # A recording that lasts whole beats almost always starts on a
         # beat, and so does a part that a person chose. Otherwise the
         # first beat is on the first hit.
@@ -324,7 +340,7 @@ def _level(mono: np.ndarray, width: int) -> np.ndarray:
 
 
 def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.ndarray:
-    """Sample positions just before each hit.
+    """Sample positions where hits start.
 
     The **onset strength** (how much the spectrum grows from one moment
     to the next) must be a local peak and stand out from its
@@ -332,7 +348,7 @@ def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.
     frequency bands, by 4 decibels at sensitivity 1, 10 at 0.5 and 16 at
     0. Steady noise and drones are full of small peaks, and this second
     test rejects most of them. Each position is then moved back to where
-    the sound begins to rise, minus 2 milliseconds for the fade.
+    the sound begins to rise.
     """
     mono, sr = material.mono, material.sample_rate
     hop = 256
@@ -367,10 +383,10 @@ def find_hits(material: Material, sensitivity: float, shortest_ms: float) -> np.
         before = part[: top_at + 1]
         limit = before.min() + 0.1 * (part[top_at] - before.min())
         below = np.flatnonzero(before <= limit)
-        position = a + (int(below[-1]) if len(below) else 0) - margin
-        found.append(position if position > margin else 0)
+        position = a + (int(below[-1]) if len(below) else 0)
+        found.append(position if position > 2 * margin else 0)
     rise = 4.0 + 12.0 * (1.0 - sensitivity)
-    found = [p for p in found if _rise(material, p + margin) >= rise]
+    found = [p for p in found if _rise(material, p) >= rise]
     return _spaced(found, len(mono), shortest_ms / 1000 * sr)
 
 

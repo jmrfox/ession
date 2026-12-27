@@ -60,6 +60,12 @@
 - [x] **Sample loader** — Read audio files into Audio objects for use as source material. (`Audio.read`)
 - [ ] **Sample manipulation** — Pitch shift, time stretch, reverse, chop. **Partial:** chopping exists as `Audio.trim` and `scripts/chop_audio.py`; pitch shift, time stretch and reverse are not implemented.
 
+## Loop lab
+
+- [x] **Slicer** — Cut one recording, order the pieces, and change them only if asked (`ession.looplab`, pages 15 and 16).
+- [ ] **Two or more recordings** — Let recordings interact: the rhythm of one with the sounds of another, matching pieces, loudness control, shared pitch or spectrum, call and response. **Partial:** `arrange` already takes the rhythm and the sounds as two separate inputs.
+- [ ] **Auto kit** — The automatic drum kit gives similar drums for different recordings. It is kept as a separate feature that is off by default.
+
 ## Infrastructure
 
 - [x] **`ession/generators/` subpackage** — Organize generator modules.

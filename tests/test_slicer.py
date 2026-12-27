@@ -174,11 +174,13 @@ def test_notes_are_cut_at_the_notes(bass):
 def test_pieces_in_order_give_back_the_source(drums):
     for method in ("hits", "beats", "equal"):
         pieces = cut(drums, CutSettings(method))
-        joined = np.zeros((len(drums.audio) + SR, 2))
+        edge = pieces.fade
+        joined = np.zeros((len(drums.audio) + edge, 2))
         for p in pieces.pieces:
             sound = pieces.sound(p.number)
             joined[p.start : p.start + len(sound)] += sound
-        inside = slice(SR // 10, len(drums.audio) - SR // 100)
+        joined = joined[edge:]
+        inside = slice(0, len(drums.audio) - edge)
         assert np.allclose(joined[inside], drums.audio.data[inside], atol=1e-12)
 
 
@@ -324,7 +326,7 @@ def test_default_treatment_changes_nothing(drums):
     settings = TreatSettings()
     assert draw(settings, [0, 0, 0]) == {}
     raw = pieces.raw(3)
-    out = treat(raw, SR, settings, {}, 1000, 500, pieces.fade, pieces.fade)
+    out, _ = treat(raw, SR, settings, {}, 1000, 500, pieces.fade, pieces.fade)
     assert np.array_equal(out, pieces.sound(3))
 
 
@@ -346,7 +348,7 @@ def test_each_effect_gives_finite_audible_sound(bass, name):
     settings.chance[name] = 1.0
     chosen = draw(settings, [3, 1, 4])
     assert list(chosen) == [name]
-    out = treat(pieces.raw(1), SR, settings, chosen, 6000, 2700, pieces.fade, pieces.fade)
+    out, _ = treat(pieces.raw(1), SR, settings, chosen, 6000, 2700, pieces.fade, pieces.fade)
     assert np.all(np.isfinite(out)) and np.sqrt(np.mean(out**2)) > 0.001
     assert not np.array_equal(out, pieces.sound(1))
 
@@ -356,7 +358,7 @@ def test_each_effect_gives_finite_audible_sound(bass, name):
 def test_fits(bass, fit, slot):
     pieces = cut(bass, CutSettings("equal", count=8))
     raw, edge = pieces.raw(2), pieces.fade
-    out = treat(raw, SR, TreatSettings(fit=fit), {}, slot, 2700, edge, edge)
+    out, _ = treat(raw, SR, TreatSettings(fit=fit), {}, slot, 2700, edge, edge)
     if fit == "whole":
         assert len(out) == len(raw)
     elif fit == "cut":
@@ -370,7 +372,7 @@ def test_transposing(bass, method, factor):
     pieces = cut(bass, CutSettings("equal", count=8))
     settings = TreatSettings(transpose=-12, pitch_method=method)
     # Piece 5 is the A at 110 Hz, so an octave lower is 55 Hz.
-    out = treat(pieces.raw(5), SR, settings, {}, 1000, 500, pieces.fade, pieces.fade)
+    out, _ = treat(pieces.raw(5), SR, settings, {}, 1000, 500, pieces.fade, pieces.fade)
     assert len(out) == pytest.approx(factor * len(pieces.raw(5)), abs=2)
     track = track_pitch(out.mean(axis=1), SR)
     assert steady_pitch(*track.within(0.1, 0.4))[0] == pytest.approx(33, abs=0.3)
@@ -414,6 +416,28 @@ def test_loops_join_without_a_click(bass):
     loop = render(cut_for(bass, settings), settings).mix
     steps = np.abs(np.diff(np.concatenate([loop, loop[:1]]), axis=0)).max(axis=1)
     assert steps[-1] <= steps[:-1].max()
+
+
+def test_a_recording_that_jumps_at_its_ends_gives_no_click():
+    t = np.arange(4 * SR) / SR
+    material = prepare(Audio(0.8 * np.cos(2 * np.pi * 50.1 * t + 0.3), SR), tempo=60)
+    assert material.is_loop and material.abrupt and not material.joins
+    settings = SliceSettings(cut=CutSettings("beats", division=4), order=OrderSettings(change=1))
+    loop = render(cut_for(material, settings), settings).mix
+    steps = np.abs(np.diff(np.concatenate([loop, loop[:1]]), axis=0)).max()
+    assert steps < 0.06
+
+
+def test_nothing_of_the_next_hit_is_carried_along():
+    """Clicks exactly on the beat grid stay with their own piece."""
+    x = np.zeros(2 * SR)
+    x[:: SR // 2] = 0.9
+    x += 0.001 * np.sin(np.arange(len(x)) / 9)
+    pieces = cut(prepare(Audio(x, SR), tempo=120), CutSettings("beats", division=4))
+    # The first click falls on the first sample of the recording, where a
+    # sudden start is faded on purpose.
+    for p in pieces.pieces[1:]:
+        assert np.count_nonzero(np.abs(pieces.sound(p.number)[:, 0]) > 0.1) == 1
 
 
 def test_moved_notes_stay_in_the_key(bass):

@@ -296,7 +296,7 @@ def render(
     edge = int(EDGE_SECONDS * sr)
     count = max((e.voice for e in events), default=0) + 1
     voices = [np.zeros((grid.length, 2)) for _ in range(count)]
-    cache: dict[tuple, np.ndarray] = {}
+    cache: dict[tuple, tuple[np.ndarray, int]] = {}
     treated = 0
     for number, event in enumerate(events):
         piece = sounds.pieces[event.piece]
@@ -323,7 +323,8 @@ def render(
         gain = event.gain
         if t.even_loudness and not piece.silent:
             gain *= 10 ** (t.even_loudness * (max(levels) - piece.level_db) / 20)
-        place(voices[event.voice], cache[name], int(round(event.start)), gain)
+        sound, lead = cache[name]
+        place(voices[event.voice], sound, int(round(event.start)) - lead, gain)
 
     mix = np.sum(voices, axis=0)
     peak = max(float(np.abs(x).max()) for x in [mix, *voices])

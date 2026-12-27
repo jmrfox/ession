@@ -2,7 +2,7 @@
 
 Previous: [Chaos](12-chaos.md) · [Index](README.md) · Next: [Structure](14-structure.md)
 
-This page covers the smaller command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. The largest script, which makes finished loops, has [its own page](15-loop-lab.md). Every script reads a file that you name and writes its results to other files. **Limitation:** `chop_audio.py`, `generate_from_sample.py` and `grain_cloud.py` replace existing files without asking. The one exception is that `grain_cloud.py`, where you choose the output name, refuses to replace the recording that it reads. Run each one from the project folder, and add `--help` to see all settings.
+This page covers the smaller command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. The largest script, which cuts a recording into pieces and makes new loops, has [its own page](15-loop-lab.md). Every script reads a file that you name and writes its results to other files. **Limitation:** `chop_audio.py`, `generate_from_sample.py` and `grain_cloud.py` replace existing files without asking. The one exception is that `grain_cloud.py`, where you choose the output name, refuses to replace the recording that it reads. Run each one from the project folder, and add `--help` to see all settings.
 
 ## Cutting a loop into equal pieces: `chop_audio.py`
 

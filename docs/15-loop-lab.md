@@ -4,204 +4,194 @@ Previous: [Structure](14-structure.md) · [Index](README.md) · Next: [The loop 
 
 ## The idea
 
-The **loop lab** (`ession.looplab`) turns one recording into finished loops. It listens to the recording, cuts out its drum-like moments, and plays them in patterns in two styles: breakbeat and hard industrial techno. Each result comes as three separate **layers** (low end, percussion and texture) and a rough mix of the three.
+The **loop lab** (`ession.looplab`) cuts one recording into **pieces**, plays the pieces in a new order, and changes them only if you ask for it. Everything that you hear comes from your recording. No drum sound is added, and no piece is given a role such as kick or hi-hat.
+
+You make three choices, and each is independent of the others:
+
+1. **How to cut** the recording into pieces.
+2. **How to order** the pieces in time.
+3. **What to do** to each piece. The default is nothing.
 
 ```sh
-uv run scripts/loop_lab.py my_sample.wav
+uv run scripts/loop_lab.py my_break.wav --preset hits
 ```
 
-This page explains the mathematics. The [main README](../README.md#the-loop-lab-loops-to-layer-in-audacity) lists the settings and the files that the command writes.
+This page explains the mathematics of the choices. [Page 16](16-loop-lab-page.md) explains the same tool in the browser, where you can also hear single pieces and leave some out.
 
 ## Why a musician would use it
 
-It gives you many usable starting points quickly. All layers have exactly the same length, so you can import them into Audacity at time zero, mute one, or combine the low end of one variation with the texture of another at the same tempo. Chance only selects between musical options, such as which pattern or which hit. It never makes the sound itself.
+Cutting up a recording is one of the oldest methods of sample-based music. A program can try many orders quickly, so you can listen to a set of variations and keep the best. Five presets fill in the settings for common uses, and you can change every value afterwards.
 
-![Hits that join at each density, the volume curves of the techno style, and the drift curve](figures/loop_lab.png)
+| Preset | Use | Cut | Order |
+| --- | --- | --- | --- |
+| `rearrange` | a drum loop becomes a new drum loop | on the beat grid | the original, with half of the pieces exchanged |
+| `hits` | a drum loop, one piece per hit | at hits | shuffled, in the rhythm of the recording |
+| `bass` | a bass line becomes a new bass line | at notes | a Markov chain |
+| `oneshot` | percussion from one single sound | equal energy, plus the whole sound | three Euclidean patterns |
+| `texture` | a track from an unstructured sound | grains | a tone graph, in a repeating phrase |
 
-## The mathematics of listening
+![The same breakbeat cut in three ways, the weights of similar pieces, and a new order](figures/loop_lab.png)
 
-### Finding hits
+## The mathematics of cutting
 
-A **hit** is a moment where the sound suddenly gets louder. The library librosa proposes such moments. The code then compares the level just before and just after each one. With $R_{\text{before}}$ and $R_{\text{after}}$ for the RMS level (see [page 1](01-audio-basics.md#level-normalizing-and-decibels)) of the 40 milliseconds on each side, the contrast in decibels is
+A cut gives a list of pieces. Piece $i$ holds the samples from $a_i$ up to $b_i$.
 
-$$C = 20 \log_{10} \frac{R_{\text{after}}}{R_{\text{before}}}.$$
+### At hits
 
-A hit counts if $C \ge 8$ dB, which means that the level rises at least 2.5 times. (The code adds a tiny number to both levels, so that silence before a hit does not cause a division by zero. It also ignores hits that are almost silent themselves.) A hit lasts until the next proposed moment, but at most 0.6 seconds. Hits are ranked by their peak multiplied by $C$.
+A **hit** is a moment where the sound suddenly gets louder. Two tests must both pass:
 
-A recording with fewer than four such hits is treated as a **texture**, such as a drone. Its percussion is then cut from its loudest moments, and no tempo is guessed.
+1. The **onset strength** (how much the spectrum grows from one moment to the next, measured by librosa) has a local peak. It must exceed the average of its surroundings by $0.02 + 0.6 (1 - s)^2$ of the strongest onsets, where $s$ is the sensitivity from 0 to 1.
+2. In at least one of four frequency bands (20–150, 150–800, 800–4,000 and above 4,000 Hz), the level rises by at least $4 + 12 (1 - s)$ decibels. Without this test, the small random peaks of noise and drones would count as hits.
 
-### Sorting hits into bands
+A piece runs from its hit to the next one, so it keeps its whole tail. **Limitation:** if two hits ring at the same time, the tail of the first is part of the second piece, because the two cannot be separated by cutting. **Limitation:** soft hits in a dense recording are missed. In the breakbeat that I used for testing, 95% of the cuts at the default sensitivity lay within 15 milliseconds of a sixteenth note. In a blurred 100 BPM drum loop, only 11 hits were found, and just over a third of them lay that close. Use the beat grid for such recordings.
 
-From the spectrum of the first 0.1 seconds of a hit, the code computes $e_{\text{low}}$, the share of the energy below 150 Hz, and $e_{\text{high}}$, the share above 4,000 Hz. The hit is
+### At loudness changes
 
-- *low* if $e_{\text{low}} \ge 0.35$ and $e_{\text{low}} \ge e_{\text{high}}$;
-- otherwise *high* if $e_{\text{high}} \ge 0.35$;
-- otherwise *middle*.
+The level $L(t)$ is measured in decibels over 20 milliseconds. A new piece starts when $L(t)$ has moved by the **loudness step** away from the level at the beginning of the current piece. A sound that fades out is therefore cut again each time it has become quieter by one step.
 
-**Limitation:** these limits are rough. A kick with a loud click can land in the middle band. If the middle or high band is empty, its instruments borrow hits from the other bands, with a filter that removes the lower frequencies. If the low band is empty, the kick is synthesized.
+### Into pieces of equal energy
 
-### Guessing the tempo
+The energy up to sample $n$ is $E(n) = \sum_{k \le n} x[k]^2$. With $K$ pieces, piece $i$ starts where
 
-Let $o_j$ be the **onset strength**: how much the spectrum grows at frame $j$, with one frame every 512 samples. For a possible tempo $T$, the code lays a grid of eighth notes over the recording and measures how much onset strength falls on it:
+$$E(n) = \frac{i}{K} E(N), \quad i = 0, \dots, K - 1.$$
 
-$$G(T) = \frac{\max_{\varphi} \mathrm{mean}_{k} \ \tilde{o}(\varphi + k h)}{\mathrm{mean}_{j} \ o_j}, \quad h = \frac{60}{2 T} \cdot \frac{f_s}{512}.$$
+Every piece holds the same energy, so the loud attack of a drum is cut finely and its quiet tail coarsely. This suits single sounds, which have only one hit.
 
-Here $h$ is the length of an eighth note in frames, $\varphi$ is the starting point of the grid, and $\tilde{o}$ is the largest of a frame and its two neighbours, which allows a small timing error. A value near 1 means that the grid explains nothing.
+### At notes
 
-The candidates are librosa's own estimate, that estimate multiplied by 2, 1/2, 2/3, 3/2, 3/4 and 4/3, and, for recordings shorter than 30 seconds, the tempos at which 4, 8, 12, 16, 24, 32, 48 or 64 beats fill the recording exactly. The last group gets a bonus of 10%, because many short recordings are loops. The best candidate between 60 and 200 beats per minute wins.
+The **pitch** is found with the YIN method (see the references). It compares the sound with a copy of itself, delayed by a lag $\tau$:
 
-**Limitation:** a tempo and its double fit the same recording almost equally well, so the guess can be wrong by a factor of two. Each style therefore doubles or halves the guess until it falls into its own range, 120 to 180 for breakbeat and 130 to 160 for techno. **Limitation:** these ranges are narrower than a factor of two, so some tempos cannot reach them. For example, 60 becomes 120, which is outside the techno range, so techno uses the nearest end, 130. The texture is then stretched to that tempo. Use `--tempo` to choose the tempo yourself.
+$$d(\tau) = \sum_{k} (x[k] - x[k + \tau])^2, \quad d'(\tau) = \frac{d(\tau)}{\frac{1}{\tau} \sum_{j=1}^{\tau} d(j)}.$$
+
+If the sound repeats every $\tau$ samples, $d'(\tau)$ is near 0, and the pitch is the sample rate divided by $\tau$. The **clarity** is $1 - d'(\tau)$. A moment has a pitch if its clarity is at least 0.8. The recording is cut where the nearest note changes, and also at hits, so that repeated notes are separated.
+
+**Where it fails.** Noise, drums, chords, and notes that ring into each other have no single period. A piece gets a pitch only if at least half of it is clear and the middle half of its clear pitches lies within 1.5 semitones. All other pieces are reported as "no clear pitch". They are still used, but never moved within a key. The search covers 30 to 2,000 Hz. In my tests with synthetic tones, all pitches from C1 (33 Hz) to G♯5 (831 Hz) were right. Above that, a tone whose lowest partial is very weak can be reported one or two octaves too low. Metal springs often fail, because their partials are not multiples of one frequency.
+
+### On the beat grid, equal pieces, and grains
+
+The beat grid uses the tempo $T$ of the recording. A piece of $m$ sixteenth notes lasts $15 m / T$ seconds. The tempo comes from your own number, from the file name if it contains one (such as `100-bpm`), or from an estimate if there are at least four hits. **Limitation:** the estimate can be wrong, most often by a factor of two.
+
+**Equal pieces** divide the length by a number. **Grains** all have one length, usually 20 to 300 milliseconds, and may overlap. Their places are a mixture of even and random positions, set by **scatter**.
+
+### Edges
+
+A sound that starts suddenly makes a click. Each piece is therefore faded in during the 2 milliseconds *before* $a_i$ and faded out during its last 2 milliseconds. The attack itself is not touched, and nothing of the next hit is heard. In the original order, the fade out of one piece and the fade in of the next lie at the same place, and their volumes add up to one:
+
+$$(1 - u) x + u x = x.$$
+
+So pieces in their original order give back the recording exactly. The tests check this. Grains have longer fades, set by **softness**.
+
+## The mathematics of ordering
+
+### How similar two pieces are
+
+Each piece is described by a vector $v_i$ of 27 numbers: its level in 24 frequency bands relative to its strongest band, its loudness, its length, and the share of its energy in the first third. The difference between two pieces is the distance $\lVert v_i - v_j \rVert$. A distance of 1 corresponds to about 10 decibels in every band.
+
+To replace a piece, the others are sorted by distance. The one at rank $r = 0, 1, 2, \dots$ gets the weight
+
+$$w_r = (1 - q)^r,$$
+
+where $q$ is the **similarity** setting. With $q = 1$ only the most similar piece can be chosen, and with $q = 0$ every piece is equally likely.
+
+### The orders
+
+- **Close to the original.** Piece $i$ stays in its place. With probability **change**, it is exchanged for another. Change also works on top of all other orders. Raising it with the same seed only adds exchanges.
+- **Shuffled.** Every piece plays once in random order, then all play again in another order.
+- **By similarity.** From each piece, the next one is chosen among those not yet played, with the weights $w_r$. High similarity gives slow changes of colour, and low similarity gives jumps.
+- **Euclidean pattern.** Each pattern spreads its events as [evenly as possible](04-euclidean-rhythms.md) over a cycle. With several patterns, the pieces are first divided into groups of similar pieces, and each pattern plays one group.
+- **L-system pattern.** A [rewriting rule](08-l-systems.md) produces a text. `F` plays a piece, a full stop rests, and `+` and `-` go to the next or previous piece on a line. The line is the direction in which the vectors $v_i$ differ most (the first **principal component**), from dark to bright.
+- **Tone graph.** A [random walk](07-tone-graphs.md) in which every piece has arrows to its most similar pieces, with weights $1, \frac{1}{2}, \frac{1}{3}, \dots$, and one arrow to the piece that followed it in the recording.
+- **Markov chain.** Every piece occurs only once in the recording, so a [chain](06-markov-chains.md) of single pieces could only repeat the original. The pieces are therefore first divided into groups of similar pieces (with the **k-means** method). The chain learns how often a piece of group $g$ was followed by one of group $h$, walks through the groups, and picks a random piece from each. **Limitation:** it remembers one step only, so it does not learn longer phrases.
+
+### Rhythm
+
+The order says *which* piece plays, and the rhythm says *when*. There are three rhythms: the cut points of the recording, stretched to the tempo of the loop; the natural length of each chosen piece, rounded to sixteenth notes; or even steps. Euclidean and L-system patterns have a rhythm of their own.
+
+A **phrase** of a few bars can repeat, with a chance that single events change at each repeat. Repetition is what lets a listener hear a pattern in an unstructured sound. Other settings leave out events, vary their loudness, delay every second sixteenth note (**swing**) or pull events onto the grid.
+
+## What can be done to each piece
+
+Each of twelve effects has a **chance** and an **amount**. The chance is the probability that a piece gets the effect, and it is 0 for all effects by default. Every effect has its own random numbers, so changing one chance does not change the others. The effects are pitch, reverse, stretch, quick repeats, distortion, coarser sound, metallic ringing, filter, echo, reverb, left-right position, and loudness.
+
+If a piece and its slot (the time until the next event) differ in length, you choose what happens: play the whole piece, stop it, stretch it, change its speed, or repeat it.
+
+### Moving notes within the key
+
+By default, the original notes are kept. If you raise the chance of moving, a piece with a clear pitch $p$ goes to the nearest note of the scale, and then up or down by a random number of notes of the scale.
+
+The key can be estimated. The time spent on each of the 12 notes is compared, by correlation, with profiles that Krumhansl and Kessler measured in listening tests. **Limitation:** this needs at least three different notes, and it knows only major and minor. For other cases, such as an alarm that holds one note, choose the key yourself.
 
 ## The mathematics of an exact loop
 
-### One rounding
+One sixteenth note is rounded once to a whole number of samples, $S = \mathrm{round}(15 f_s / T)$. A loop of $B$ bars has exactly $16 B S$ samples. The real tempo is $T' = 15 f_s / S$, which differs from $T$ by less than 0.05% at the usual tempos and sample rates. Type $T'$ into your music program. The program prints it as the **exact tempo**.
 
-One bar has 16 steps (sixteenth notes). At tempo $T$, the length of a step is rounded once to a whole number of samples:
-
-$$S = \mathrm{round}\left(\frac{15 f_s}{T}\right).$$
-
-Everything else is a whole number of steps, so a loop of $B$ bars has exactly $16 B S$ samples, and no errors add up. The price is that the real tempo is
-
-$$T' = \frac{15 f_s}{S}, \quad \left\lvert \frac{T'}{T} - 1 \right\rvert \le \frac{1}{2 S}.$$
-
-At 44,100 samples per second, 145 beats per minute gives $S = 4562$ and $T' = 145.0022$. Type $T'$, which the command prints, into your music program. This differs from [`Sequence`](03-notes-pitch-and-sequences.md#timing-and-loop-length), which keeps the tempo and lets single notes differ by one sample.
-
-### Sound that runs past the end
-
-In a loop, the end is followed by the start. A hit with samples $s[n]$ that is placed at position $p$ with volume $g$ is therefore added on a circle of $N$ samples:
+What runs past the end of the loop, such as the tail of a piece or an echo, is added at its start. For a sound $s$ with volume $g$ at position $p$ in a loop of $N$ samples,
 
 $$y[(p + n) \bmod N] \leftarrow y[(p + n) \bmod N] + g s[n].$$
 
-Effects such as reverb and echo also have tails. The code runs each effect over the loop several times in a row, for at least 6 seconds before the last pass, and keeps only the last pass. By then the effect contains the tails of the earlier passes, as it would in an endless loop. **Limitation:** a tail that is still audible after this time is not complete. Also, the reverb behaves very slightly differently in each bar. In a test, the bars of the techno low layer differed by at most 0.0002 of full scale.
+At the end, the loop is multiplied by one number, so that its highest peak is −1 decibel. No other change of loudness is made unless you ask for it.
 
-The texture is cut from a recording that was not a loop, so its end does not fit its start. The code hides the join with a **crossfade** of 30 milliseconds. With $\theta$ running from 0 to $\pi / 2$ during the fade,
+## Does the source decide the result?
 
-$$y[n] = x[n] \sin \theta + x[N + n] \cos \theta.$$
+I made one loop with each preset from 11 very different recordings, and compared their average spectra in 40 bands. I did the same with the older [auto kit](17-auto-kit.md).
 
-The start fades in while the sound that would have followed the end fades out. Because $\sin^2 \theta + \cos^2 \theta = 1$, the average power stays level if the two sounds are unrelated.
+| Method | Mean difference between recordings | Loops closest to their own recording |
+| --- | --- | --- |
+| the recordings themselves | 9.7 dB | 11 of 11 |
+| the five presets | 9.6 to 9.8 dB | 11 of 11 (`texture`: 10 of 11) |
+| auto kit, breakbeat drums | 7.7 dB | 2 of 11 |
+| auto kit, techno drums | 5.3 dB | 2 of 11 |
 
-## The mathematics of the patterns
-
-### Density
-
-Each style has a set of written patterns (6 for breakbeat, 4 for techno). Some hits always play, and the others are optional. Every optional hit gets one random number $u$ between 0 and 1, and plays if $u$ is less than `density`. So `density` is the chance that an optional hit plays. The numbers $u$ stay the same when you change the density, so with the same seed and without drift, raising it only adds hits. The left side of the figure shows this. **Limitation:** with drift (see below), the changes to single bars can turn out differently at another density, so some hits can also disappear.
-
-An extra percussion part plays a [Euclidean rhythm](04-euclidean-rhythms.md) of 3, 5 or 7 hits in 16 steps, all of them optional. Breakbeat also has **swing**: every second sixteenth note is late by 0%, 10% or 20% of a step.
-
-### Drift
-
-With `drift` $D$, bar $b$ (counting from 0) of a loop with $B$ bars gets the amount
-
-$$D_b = D \sin^2\left(\frac{\pi b}{B}\right).$$
-
-The first bar is unchanged and the middle bar changes most. With probability $D_b$ a bar gets one change: a fill, a missing kick, a quick triple hit, other sounds, or more hits. If it does, a second one is drawn with probability $D_b^2$. The second draw has no effect if it picks the same one of the five changes again, which happens one time in five. The destruction $d$ (next section) rises along the same curve, to
-
-$$d_b = d + 0.6 D_b (1 - d).$$
-
-**Limitation:** the last bar is not completely calm. With 8 bars it has $D_b = 0.15 D$. The complete piece on [page 14](14-structure.md#a-control-for-disorder) divides by $B - 1$, so its last bar is exactly the original.
-
-## The mathematics of the sounds
-
-### The kick drum
-
-The techno kick is synthesized. It is a sine wave whose frequency falls quickly to a root $f_0$, while its volume fades:
-
-$$f(t) = f_0 \left(1 + (\kappa - 1) e^{-t / 0.03}\right), \quad y(t) = \sin\left(2 \pi \int_0^t f(\tau) d\tau\right) e^{-t / 0.2}.$$
-
-Times are in seconds. With $\kappa = 6$, the kick starts at six times the root. The code replaces the integral by a running sum over samples. It then distorts the kick, fades it again, and adds the first 25 milliseconds of a low hit from your recording, if there is one.
-
-The root is the strongest frequency of the recording between 40 and 120 Hz, moved by octaves to lie between 42 and 84 Hz, so the kick is in tune with the source. Breakbeat uses a low hit from the recording as its kick, with a quiet sine kick ($\kappa = 2$) underneath. If there is no low hit, it uses a synthesized kick with $\kappa = 5$.
-
-### Ducking and the rumble
-
-In techno, other sounds make room for the kick. If the last kick was $t$ beats ago, the volume is
-
-$$q(t) = \min\left(1, \frac{t}{0.75}\right)^2,$$
-
-so it is zero at the kick and full after three quarters of a beat. (In the last 5 milliseconds before a kick it falls to zero in a straight line, to avoid a click.) This imitates **sidechain compression**, in which one sound controls the volume of another. The rumble is the reverb of the kick, distorted and filtered below about 180 Hz, multiplied by $q$ and by one of four rhythms. The techno texture is first switched on in a rhythm of 5, 7, 9 or 11 of the 16 steps, spread evenly like a [Euclidean rhythm](04-euclidean-rhythms.md). Each time, it starts at full volume and fades over two steps, and an echo three steps later fills part of the gaps. The result is multiplied by $0.3 + 0.7 q$, so the kick lowers the texture to 30% but does not silence it.
-
-### Destruction
-
-Each layer uses its own amount $a$, which is $d_b$ multiplied by a scale: 1 for the percussion and the techno texture, 0.6 for the breakbeat texture and 0.35 for the low layer. Four effects follow each other:
-
-1. **Resonance.** A short echo is fed back into itself. With delay $1/f_r$ and feedback $0.85 a$, it strengthens the frequency $f_r$ and its multiples. Here $f_r$ is 4 times the kick's root, or 8 times for the texture. The echo makes up $0.35 a$ of the result.
-2. **Distortion.** Each sample becomes $\tanh(10^{30 a / 20} x)$. At $a = 1$ the sound is pushed 30 dB, or about 32 times, into the curve.
-3. **Fewer bits.** Samples are rounded to steps of $2^{-(16 - 11 a)}$. At $a = 1$ that is steps of 1/32.
-4. **Lower sample rate.** Each value is held until the next one, at a rate of $f_s 2^{-4 a}$, but at least 2,000 per second. Frequencies above half that rate come back at wrong places, as described on [page 1](01-audio-basics.md#the-highest-frequency-that-can-be-stored).
-
-The low layer skips the last two effects. If the scaled amount is at most 0.01 in every bar, all four are skipped.
-
-Strong distortion makes quiet moments as loud as loud ones, which would erase the rhythm. So the code partly restores the original rise and fall. Let $E_{\text{clean}}$ and $E_{\text{harsh}}$ be the levels over time before and after the effects, each measured over 10 milliseconds and divided by its own maximum. The result is multiplied by
-
-$$\min\left(1, \frac{E_{\text{clean}}}{E_{\text{harsh}}}\right)^{0.6 a}.$$
-
-### Levels
-
-Each layer is scaled to a fixed RMS level, in decibels relative to full scale:
-
-| | Low | Percussion | Texture |
-| --- | --- | --- | --- |
-| Breakbeat | −15 | −16 | −20 |
-| Techno | −13 | −19 | −22 |
-
-If the recording is a texture without hits, the texture layer gets 3 dB more. The mix is the plain sum of the layers. All four are then multiplied by one common number, so that the highest peak among them is −1 dB (0.891). The balance stays, and the layers at full volume still add up to the mix.
-
-### A warning for noise
-
-**Spectral flatness** compares the geometric mean and the ordinary mean of the power $P_k$ at $K$ frequencies:
-
-$$F = \frac{\exp\left(\frac{1}{K} \sum_k \ln P_k\right)}{\frac{1}{K} \sum_k P_k}.$$
-
-It is near 0 for a tone, because a few frequencies hold all the power. It is 1 if all $P_k$ are equal. For real white noise, the measured powers vary at random, and the result is about 0.56. The code averages $F$ over time, with more weight on loud moments, and warns if the percussion and texture together exceed 0.25. **Limitation:** the effects above lower the flatness of noise, so from a destruction of about 0.3 upwards the warning can miss it.
-
-## What the code does
-
-- `analyze(audio)` returns the hits, the tempo and the root frequency.
-- `make_loops(analysis, settings)` returns a list of variations. Each has `layers` and `mix` as arrays, and a `description` of the choices in words.
-- `write_loops(...)` writes the sound files, a summary (`loops.json`) and a page for listening (`index.html`).
-- The variations of a style go through its patterns in a shuffled order, and take their textures from up to four of the loudest places in the recording. **Limitation:** a short recording has fewer different places. The same place is then used again, starting at another bar or beat.
-- The same seed, settings and recording give the same loops. **Limitation:** a different version of librosa or of the effects library, pedalboard, can change the sound.
-- **Limitation:** the texture is fitted to the tempo with a **phase vocoder**, a method that changes the length of a sound but not its pitch. It smears sharp attacks.
-- **Limitation:** there are only two styles, every bar has four beats, and the tempo is constant.
-- **Limitation:** MP3 files have a short silence at both ends, so they do not repeat without a gap. Use WAV or FLAC.
-- **Limitation:** the code measures numbers, not quality. It cannot tell you which variation is good.
+The new loops differ from each other as much as the recordings do. **Limitation:** this compares average tone colour only. It does not measure rhythm or musical quality.
 
 ## Example
 
-This makes one loop per style from Python. The kick and all layers stay at 140 beats per minute, where a step is exactly 4,725 samples.
-
 ```python
 from ession import Audio
-from ession.looplab import (
-    LoopSettings, analyze, exact_tempo, make_loops, write_loops,
-)
+from ession.looplab import cut, make_slices, prepare, preset_settings, write_slices
 
 source = Audio.read("audio/example_1.wav")  # replace with your own recording
-analysis = analyze(source)
-print(analysis.summary())
+material = prepare(source, "example_1.wav")
+print("tempo:", material.tempo, material.tempo_origin)
 
-settings = LoopSettings(variations=1, tempo=140, density=0.6, destruction=0.4, seed=2)
-loops = make_loops(analysis, settings)
+settings = preset_settings("bass")
+settings.variations = 2
+settings.set("order.change", 0.2)
+settings.set("chance.reverse", 0.1)
+
+pieces = cut(material, settings.cut)
+print(len(pieces), "pieces")
+loops = make_slices(pieces, settings)
 for loop in loops:
-    print(loop.style, len(loop.mix), "samples;", 4 * 16 * 4725, "expected")
-    print("  exact tempo:", exact_tempo(loop.tempo, loop.sample_rate))
-    print("  ", loop.description)
-
-write_loops(loops, "audio/docs/15_loops", analysis, settings, source_name="example_1.wav")
+    print(len(loop.mix), "samples:", loop.description)
+write_slices(loops, "audio/docs/15_loops", pieces, settings)
 ```
 
-The supplied file is a plain synthetic melody without low or high hits, so most of the drums are filtered notes. A recording of drums, machines or metal gives much better material.
+On the command line, `--set NAME=VALUE` changes any setting, and `--list-settings` prints all names:
+
+```sh
+uv run scripts/loop_lab.py my_break.wav --preset hits --set order.method=markov --exclude 3,7
+```
+
+## What the code does
+
+- `cutting.py` cuts, `ordering.py` orders, `treatment.py` changes pieces, and `slicer.py` joins the three and holds the presets.
+- The rhythm and the sounds are two separate inputs of the ordering step. They come from the same recording now. This prepares for combining two recordings later.
+- The same recording, settings and seed give the same loops. **Limitation:** another version of librosa or pedalboard (the effects library) can change details.
+- **Limitation:** every bar has four beats, and the tempo is constant.
+- **Limitation:** MP3 files have a short silence at both ends, so they do not repeat cleanly. Use WAV or FLAC.
 
 ## Structure
 
-- **Raise the destruction, keep the density low.** Few hits with much distortion sound heavy. Many hits with much distortion run together.
-- **Layer across variations.** Use the low layer of one variation with the texture of another. They share a tempo, a root and a source, so they fit.
-- **Use drift for a section change.** Repeat a loop without drift for 16 bars, and then play the version with drift once. The disorder grows and is resolved.
-- **Choose by ear and note the seed.** The seed and settings are stored in `loops.json`, so a good result can be made again.
+- **Start with small changes.** Set *what differs* to the amount of change (`--compare change`). The first variation is then the recording itself, and the last has every piece exchanged. Choose the point where it is new but still holds together.
+- **Limit the material.** A palette of 4 to 8 pieces often sounds more like a composed pattern than 60 pieces do.
+- **Repeat.** A phrase of one or two bars gives even random grains a clear form.
 
 ## References
 
-The patterns are written by hand, loosely after classic breaks. The formulas on this page describe the code in [`ession/looplab`](../ession/looplab), and I compared the distortion, echo, bit reduction, kick range and loop lengths with its real output. For the tools that it uses:
+- A. de Cheveigné and H. Kawahara, "YIN, a fundamental frequency estimator for speech and music", *Journal of the Acoustical Society of America* 111 (2002), 1917–1930. The code follows its difference function and its normalization, but chooses the lag in a simpler way.
+- C. L. Krumhansl and E. J. Kessler, "Tracing the dynamic changes in perceived tonal organization in a spatial representation of musical keys", *Psychological Review* 89 (1982), 334–368, for the key profiles.
+- librosa manual, [`onset_strength`](https://librosa.org/doc/0.11.0/generated/librosa.onset.onset_strength.html).
+- Spotify, [pedalboard manual](https://spotify.github.io/pedalboard/), for the effects and the stretching.
 
-- librosa manual, [`onset_detect`](https://librosa.org/doc/0.11.0/generated/librosa.onset.onset_detect.html), [`time_stretch`](https://librosa.org/doc/0.11.0/generated/librosa.effects.time_stretch.html) and [`spectral_flatness`](https://librosa.org/doc/0.11.0/generated/librosa.feature.spectral_flatness.html).
-- Spotify, [pedalboard manual](https://spotify.github.io/pedalboard/), for the reverb, delay, distortion and filters.
+I checked the details of the two papers against the Crossref catalogue. I did not read them again for this page.
