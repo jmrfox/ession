@@ -36,10 +36,14 @@ import re
 import sys
 from pathlib import Path
 
+import soundfile as sf
+
 from ession.audio import Audio
-from ession.looplab.analysis import analyze
+from ession.looplab.analysis import analyze, resample
 from ession.looplab.output import write_loops
 from ession.looplab.render import STYLES, LoopSettings, make_loops
+
+MP3_SAMPLE_RATES = (22050, 24000, 32000, 44100, 48000)
 
 log = logging.getLogger("ession.looplab")
 
@@ -103,8 +107,19 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = args.out or default_out_dir(args.input)
 
     log.info("Reading %s", args.input)
-    source = Audio.read(args.input)
-    analysis = analyze(source)
+    if not args.input.is_file():
+        log.error("There is no file %s", args.input)
+        return 2
+    try:
+        source = Audio.read(args.input)
+        if args.format == "mp3" and source.sample_rate not in MP3_SAMPLE_RATES:
+            target = 48000 if source.sample_rate > 48000 else 44100
+            log.info("MP3 cannot store %d samples per second; using %d", source.sample_rate, target)
+            source = resample(source, target)
+        analysis = analyze(source)
+    except (ValueError, sf.LibsndfileError) as err:
+        log.error("Cannot use %s: %s", args.input, err)
+        return 2
     summary = analysis.summary()
     log.info(
         "Found %d low, %d middle and %d high hits; tempo estimate: %s",

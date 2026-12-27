@@ -42,6 +42,16 @@ compare loudness on a log scale; +6 dB is about twice the amplitude."""
 MIN_CLEAR_HITS = 4
 """A source needs at least this many clear hits to count as rhythmic."""
 
+NOISE_FLATNESS = 0.3
+"""Spectral flatness above which the source itself is reported as noise."""
+
+MIN_SOURCE_SECONDS = 0.05
+"""Shortest source that can be used."""
+
+MIN_SAMPLE_RATE = 22050
+"""Sources with a lower sample rate are converted to 44,100 samples per
+second, because hi-hats need frequencies that a lower rate cannot hold."""
+
 MAX_HIT_SECONDS = 0.6
 """Longest one-shot cut from the source."""
 
@@ -242,12 +252,60 @@ def estimate_tempo(envelope: np.ndarray, sr: int, duration: float) -> float:
     return max(scored)[1]
 
 
+def spectral_flatness(x: np.ndarray, sr: int) -> float:
+    """Mean spectral flatness of a sound: near 0 for a tone, about 0.56
+    for white noise. Loud moments count more than quiet ones, because
+    silent gaps would otherwise count as perfectly flat."""
+    mono = x.mean(axis=1) if x.ndim == 2 else x
+    if not np.any(mono):
+        return 0.0
+    spec = np.abs(librosa.stft(mono.astype(np.float32)))
+    flatness = librosa.feature.spectral_flatness(S=spec)[0]
+    return float(np.average(flatness, weights=(spec**2).sum(axis=0)))
+
+
+def resample(audio: Audio, sample_rate: int) -> Audio:
+    """A copy of ``audio`` at another sample rate, tags included."""
+    data = librosa.resample(
+        audio.data.T, orig_sr=audio.sample_rate, target_sr=sample_rate
+    ).T
+    out = Audio(data, sample_rate, audio.bit_depth)
+    out.metadata = dict(audio.metadata)
+    return out
+
+
 def analyze(audio: Audio) -> SourceAnalysis:
-    """Find hits, sort them into bands, and estimate the tempo."""
+    """Find hits, sort them into bands, and estimate the tempo.
+
+    Raises ``ValueError`` for a source that nothing can be made from: one
+    that is shorter than :data:`MIN_SOURCE_SECONDS`, silent, or damaged
+    (containing values that are not numbers).
+    """
+    if audio.duration < MIN_SOURCE_SECONDS:
+        raise ValueError(
+            f"The source lasts {audio.duration:.3f} seconds; at least "
+            f"{MIN_SOURCE_SECONDS} seconds are needed."
+        )
+    if not np.all(np.isfinite(audio.data)):
+        raise ValueError("The source is damaged: some samples are not numbers.")
+    if np.max(np.abs(audio.data)) < 1e-5:
+        raise ValueError("The source is silent, so no loops can be made from it.")
+    notes: list[str] = []
+    if audio.sample_rate < MIN_SAMPLE_RATE:
+        notes.append(
+            f"The source has only {audio.sample_rate} samples per second, so it "
+            "was converted to 44100. This does not add the missing high sounds."
+        )
+        audio = resample(audio, 44100)
     sr = audio.sample_rate
     stereo = audio.to_stereo()
     mono = stereo.data.mean(axis=1)
-    notes: list[str] = []
+
+    if spectral_flatness(stereo.data, sr) > NOISE_FLATNESS:
+        notes.append(
+            "The source itself is mostly noise without a clear pitch or shape, "
+            "so the loops will be noisy at any setting."
+        )
 
     envelope = librosa.onset.onset_strength(y=mono, sr=sr, hop_length=HOP)
     onsets = librosa.onset.onset_detect(
