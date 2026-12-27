@@ -43,7 +43,7 @@ A **hit** is a moment where the sound suddenly gets louder. Two tests must both 
 1. The **onset strength** (how much the spectrum grows from one moment to the next, measured by librosa) has a local peak. It must exceed the average of its surroundings by $0.02 + 0.6 (1 - s)^2$ of the strongest onsets, where $s$ is the sensitivity from 0 to 1.
 2. In at least one of four frequency bands (20–150, 150–800, 800–4,000 and above 4,000 Hz), the level rises by at least $4 + 12 (1 - s)$ decibels. Without this test, the small random peaks of noise and drones would count as hits.
 
-A piece runs from its hit to the next one, so it keeps its whole tail. **Limitation:** if two hits ring at the same time, the tail of the first is part of the second piece, because the two cannot be separated by cutting. **Limitation:** soft hits in a dense recording are missed. In the breakbeat that I used for testing, 95% of the cuts at the default sensitivity lay within 15 milliseconds of a sixteenth note. In a blurred 100 BPM drum loop, only 11 hits were found, and just over a third of them lay that close. Use the beat grid for such recordings.
+A piece runs from its hit to the next one, so it keeps its whole tail. **Limitation:** if two hits ring at the same time, the tail of the first is part of the second piece, because the two cannot be separated by cutting. **Limitation:** soft hits in a dense recording are missed. I tested this with 40 synthetic loops of random tempo (70 to 190 BPM), sample rate, volume and hits, so that the right answers are known. At the default sensitivity, 88 of 522 hits were missed, almost all of them quieter hits that start while a louder one rings, and 22 cuts were at wrong places. With added noise, 127 of 532 were missed. The cuts that were found lay about 1 millisecond before the hit on average. In a blurred 100 BPM drum recording, only 10 hits were found. Use the beat grid for such recordings.
 
 ### At loudness changes
 
@@ -176,7 +176,7 @@ uv run scripts/loop_lab.py my_break.wav --preset hits --set order.method=markov 
 ## What the code does
 
 - `cutting.py` cuts, `ordering.py` orders, `treatment.py` changes pieces, and `slicer.py` joins the three and holds the presets.
-- The rhythm and the sounds are two separate inputs of the ordering step. They come from the same recording now. This prepares for combining two recordings later.
+- The rhythm and the sounds are two separate inputs of the ordering step. They come from the same recording now, but the code already accepts two recordings, also with different sample rates (`render(sounds, settings, rhythm=...)`). The page and the command line do not offer this yet, and every loop still takes its sounds from one recording.
 - The same recording, settings and seed give the same loops. **Limitation:** another version of librosa or pedalboard (the effects library) can change details.
 - **Limitation:** every bar has four beats, and the tempo is constant.
 - **Limitation:** MP3 files have a short silence at both ends, so they do not repeat cleanly. Use WAV or FLAC.
