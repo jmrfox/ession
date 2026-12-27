@@ -16,6 +16,7 @@ from test_looplab import SR, drone, drum_loop
 from ession import Audio
 from ession.looplab import LAYERS, gui, session
 from ession.looplab.session import Favourite
+from ession.looplab.slicer import PRESETS, SliceSettings
 
 CREDIT = "crunchy by someone -- https://freesound.org/s/1/ -- License: Attribution 4.0"
 
@@ -223,21 +224,94 @@ def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
         page.close()
 
 
+def page_steps(page):
+    """The Python functions behind the page, by name, and the default
+    values of the slicer's controls."""
+    steps = {f.name: f for f in page.fns.values()}
+    values = [c.value for c in steps["recut"].inputs[1:]]
+    return {name: f.fn for name, f in steps.items()}, values
+
+
 def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path):
-    page = gui.build_page(tmp_path)
-    open_typed = next(f.fn for f in page.fns.values() if f.name == "open_typed")
-    *_, opened = open_typed(str(drum_file), 0)
+    steps, values = page_steps(gui.build_page(tmp_path))
+    *_, opened = steps["open_typed"](str(drum_file), 0, 0, 0, *values)
     assert opened[0].name == drum_file.name
-    steps = list(open_typed(str(tmp_path / "missing.wav"), 0))
-    assert all(step[0] is None for step in steps)
-    assert "could not be opened" in steps[-1][2]
-    assert "no file" in steps[-1][2]
+    assert len(opened[1].pieces) > 4 and CREDIT in opened[3]
+    done = list(steps["open_typed"](str(tmp_path / "missing.wav"), 0, 0, 0, *values))
+    assert all(step[0] is None and step[1] is None and step[4] == "" for step in done)
+    assert "could not be opened" in done[-1][3]
+    assert "no file" in done[-1][3]
+
+
+def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
+    page = gui.build_page(tmp_path)
+    steps, values = page_steps(page)
+    names = [c.label for c in page.fns[next(k for k, f in page.fns.items() if f.name == "recut")].inputs[1:]]
+    *_, (_, opened, excluded, _, view) = steps["open_typed"](str(drum_file), 120, 0, 0, *values)
+    assert excluded == []
+    data = json.loads(view)
+    assert len(data["pieces"]) == len(opened.pieces) == 16
+    played = Audio.read(data["file"])
+    assert played.duration == pytest.approx(data["seconds"])
+
+    # Nothing is cut again while the settings for cutting stay the same.
+    assert steps["recut"](opened, *values)[0] == gui.gr.skip()
+    values[names.index("Where to cut")] = "hits"
+    values[names.index("Variations")] = 2
+    with pytest.raises(gui.gr.Error, match="do not match"):
+        list(steps["make"](opened, [], "hits", "wav", 120, 0, 0, *values))
+    opened, excluded, text, view = steps["recut"](opened, *values)
+    assert "16 pieces" in text and json.loads(view)["id"] == opened.number
+
+    event = gui.gr.SelectData(None, {"index": opened.number, "value": [0, 5, 99], "selected": True})
+    assert steps["exclude"](opened, event) == [0, 5]
+    old = gui.gr.SelectData(None, {"index": opened.number - 1, "value": [1], "selected": True})
+    assert steps["exclude"](opened, old) == gui.gr.skip()
+
+    *_, (loops, status) = steps["make"](opened, [0, 5], "hits", "wav", 120, 0, 0, *values)
+    assert status == "" and len(loops.summary["variations"]) == 2
+    assert loops.summary["settings"]["excluded_pieces"] == [1, 6]
+    played = {piece for v in loops.summary["variations"] for _, piece in v["order"]}
+    assert not played & {1, 6}
+
+    with pytest.raises(gui.gr.Error, match="not in use"):
+        list(steps["make"](opened, [], "hits", "wav", 120, 500, 0, *values))
+
+    entry = loops.summary["variations"][0]
+    folder = session.save_favourite(Favourite(loops, entry), tmp_path / "keep")
+    saved = json.loads((folder / "loops.json").read_text(encoding="utf-8"))
+    assert saved["variations"] == [entry] and saved["source_credit"]["comment"] == CREDIT
+    assert (folder / "index.html").is_file()
+
+
+def test_presets_fill_in_the_controls_and_hide_the_rest(tmp_path):
+    page = gui.build_page(tmp_path)
+    steps, values = page_steps(page)
+    labels = [c.label for c in next(f for f in page.fns.values() if f.name == "recut").inputs[1:]]
+    help_text, *updates = steps["use_preset"]("oneshot")
+    assert help_text == PRESETS["oneshot"].help
+    by_label = dict(zip(labels, updates))
+    assert by_label["Where to cut"]["value"] == "energy"
+    assert by_label["Number of pieces"]["visible"] is True
+    assert by_label["Grain length (milliseconds)"]["visible"] is False
+    assert "value" not in by_label["Seed"]
+    # Every setting of the slicer has a control on the page.
+    assert len(labels) >= len(SliceSettings().values()) - 1  # reversing has no amount
+
+
+def test_auto_kit_is_closed_by_default(tmp_path):
+    page = gui.build_page(tmp_path)
+    kit = next(
+        b for b in page.blocks.values()
+        if isinstance(b, gui.gr.Accordion) and "Auto kit" in b.label
+    )
+    assert kit.open is False and "in development" in kit.label
 
 
 def test_favourite_steps_wait_for_each_other(tmp_path):
     page = gui.build_page(tmp_path)
     queues = {f.name: (f.concurrency_id, f.concurrency_limit) for f in page.fns.values()}
     assert queues["save"] == queues["tick"] == ("favourites", 1)
-    assert queues["open_source"] == queues["open_typed"] == ("source", 1)
+    assert queues["open_file"] == queues["open_typed"] == queues["exclude"] == queues["recut"] == ("source", 1)
     ticks = next(b for b in page.blocks.values() if isinstance(b, gui.gr.CheckboxGroup))
     assert ticks.interactive is True  # otherwise nothing can be unticked

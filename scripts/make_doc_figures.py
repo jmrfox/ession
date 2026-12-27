@@ -43,8 +43,10 @@ from ession import (
     ToneGraph,
 )
 from ession.generators.lsystem import PENTATONIC_SCALE
+from ession.looplab import CutSettings, OrderSettings, cut, prepare
+from ession.looplab.ordering import Grid, arrange
 from ession.looplab.patterns import drift_curve, plan_pattern
-from ession.looplab.render import _duck, _Grid, _rumble_gate
+from ession.looplab.render import _duck, _Grid, _rumble_gate, step_samples
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "figures"
 SR = Audio.DEFAULT_SAMPLE_RATE
@@ -452,7 +454,7 @@ def entropy_arc() -> None:
     save(fig, "entropy_arc")
 
 
-def loop_lab() -> None:
+def auto_kit() -> None:
     """A drum pattern by density, the ducking curve, and the drift curve."""
     fig, (ax, duck, drift) = plt.subplots(
         1, 3, figsize=(11, 3.1), gridspec_kw={"width_ratios": [1.8, 1.4, 1]}
@@ -488,13 +490,65 @@ def loop_lab() -> None:
     drift.set(xlabel="Bar", ylabel="Drift", ylim=(0, 1.05))
     drift.set_title("Drift 1 over 8 bars", pad=22)
     drift.grid(axis="x", visible=False)
+    save(fig, "auto_kit")
+
+
+def loop_lab() -> None:
+    """One synthetic break cut in three ways, similarity weights, a new order."""
+    rng = np.random.default_rng(2)
+    beat = SR // 2
+    x = rng.normal(0, 0.002, 4 * beat)
+    t = np.arange(beat) / SR
+    kick = np.sin(2 * np.pi * (50 * t + 4 * (1 - np.exp(-t / 0.03)))) * np.exp(-t / 0.09)
+    snare = rng.normal(0, 0.35, beat) * np.exp(-t / 0.06)
+    hat = np.diff(rng.normal(0, 0.15, beat + 1)) * np.exp(-t / 0.02)
+    for at, sound in [(0, kick), (1, snare), (1.75, 0.7 * kick), (2.25, kick), (3, snare),
+                      (0.5, hat), (1.5, hat), (2.5, hat), (3.5, hat)]:
+        a = int(at * beat)
+        x[a : a + beat] += sound[: len(x) - a]
+    material = prepare(Audio(x, SR), tempo=120)
+    fig, (cuts, weights, order) = plt.subplots(
+        1, 3, figsize=(11, 3.3), gridspec_kw={"width_ratios": [1.7, 1, 1.5]}
+    )
+    ways = [("At hits", CutSettings("hits")), ("Equal energy", CutSettings("energy", count=9)),
+            ("Beat grid", CutSettings("beats", division=2))]
+    seconds = np.arange(len(x)) / SR
+    for row, (label, how) in enumerate(ways):
+        cuts.plot(seconds[::20], row - 0.42 * x[::20] / np.abs(x).max(), color="#999999", lw=0.5)
+        starts = [p.start / SR for p in cut(material, how).pieces]
+        cuts.vlines(starts, row - 0.45, row + 0.45, color=ORANGE, lw=1.5)
+    cuts.set(ylim=(2.6, -0.6), xlim=(-0.01, 2), xlabel="Time (seconds)",
+             title="One drum loop, cut in three ways")
+    cuts.set_yticks(range(3), [label for label, _ in ways])
+    cuts.grid(False)
+    ranks = np.arange(8)
+    for q, colour in [(0.0, "#a9cdf5"), (0.5, BLUE), (0.8, INK)]:
+        w = (1 - q) ** ranks
+        weights.plot(ranks, w / w.sum(), "o-", color=colour, label=f"similarity {q:g}")
+    weights.set(xlabel="Rank (0 is the most similar)", ylabel="Chance", ylim=(0, 0.9),
+                title="Choosing among 8 other pieces")
+    weights.legend(fontsize=8.5)
+    pieces = cut(material, ways[0][1])
+    grid = Grid(step_samples(120, SR), 1)
+    for row, change in enumerate((0.0, 0.5, 1.0)):
+        for e in arrange(pieces, pieces, OrderSettings(change=change), grid, seed=1):
+            own = min(pieces.pieces, key=lambda p: abs(p.start - e.start)).number
+            colour = "#dddddd" if e.piece == own else "#a9cdf5"
+            order.add_patch(plt.Rectangle((e.start / SR, row - 0.42), e.length / SR * 0.96, 0.84,
+                                          color=colour))
+            order.text((e.start + e.length * 0.48) / SR, row, str(e.piece + 1),
+                       ha="center", va="center", fontsize=9)
+    order.set(xlim=(0, 2), ylim=(2.6, -0.6), xlabel="Time (seconds)", ylabel="Change",
+              title="Piece numbers; exchanged ones are blue")
+    order.set_yticks(range(3), ["0", "0.5", "1"])
+    order.grid(False)
     save(fig, "loop_lab")
 
 
 FIGURES = [
     clipping, waveforms, aliasing, euclidean, markov, tone_graph, lsystem,
     grain_cloud, random_walks, poisson, automata, automata_spectral,
-    logistic, lorenz, entropy_arc, loop_lab,
+    logistic, lorenz, entropy_arc, auto_kit, loop_lab,
 ]
 
 

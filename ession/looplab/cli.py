@@ -1,156 +1,125 @@
-"""Command line for the loop lab: one command from a sound file to loops.
+"""Command line for the loop lab: cut a recording and make new loops from it.
 
-Example (run from the repository folder):
+Example (run from the project folder):
 
-    uv run scripts/loop_lab.py my_sample.wav
+    uv run scripts/loop_lab.py my_break.wav --preset hits
 
-This writes, into ``audio/loops/my_sample/``, four variations of each
-style (breakbeat and techno). Each variation has a mix and three
-layers (low, perc, texture) that line up exactly. Open ``index.html``
-in that folder to listen to them all.
+This writes six loops into ``audio/loops/my_break/``. Open ``index.html``
+in that folder to listen to them.
 
-Settings:
+A preset fills in the settings for one use:
 
-  --density      0 to 1, how many optional hits play (default 0.5)
-  --destruction  0 to 1, how harsh: distortion, lower resolution and
-                 resonant feedback (default 0.3)
-  --drift        0 to 1, how much the loop changes from bar to bar
-                 (default 0: every bar repeats unchanged). With drift the
-                 loop is 8 bars long unless --bars 16 is given.
-  --tempo        tempo in BPM; overrides the estimate from the source.
-                 The loops really play up to 0.05% off this tempo, because
-                 each sixteenth note is a whole number of samples; the
-                 exact tempo to type into a DAW is printed for each style.
-  --seed         the same seed always gives the same loops
+  rearrange  a drum loop, cut on the beat grid, with some pieces exchanged
+  hits       a drum loop, cut into one piece per hit, in a new order
+  bass       a bass line, cut at the notes, in a new order
+  oneshot    percussion from one single sound
+  texture    a track from grains of an unstructured sound
 
-The input can be WAV, FLAC or MP3. The output is WAV unless --format
-flac or --format mp3 is given. MP3 files carry a short silence at the
-start and end, so MP3 loops do not repeat seamlessly.
+Change any setting afterwards with ``--set NAME=VALUE``, as often as you
+like. ``--list-settings`` prints all names with their values. Example:
+
+    uv run scripts/loop_lab.py my_break.wav --preset hits \\
+        --set order.method=markov --set chance.reverse=0.2
+
+The older automatic drum kit, which is still in development, is a
+separate command: ``uv run scripts/loop_lab.py --auto-kit my_break.wav``
+(add ``--help`` for its settings).
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
-import re
 import sys
 from pathlib import Path
 
 import soundfile as sf
 
 from ession.audio import Audio
-from ession.looplab.analysis import analyze, resample
-from ession.looplab.output import write_loops
-from ession.looplab.render import STYLES, LoopSettings, make_loops
-
-MP3_SAMPLE_RATES = (22050, 24000, 32000, 44100, 48000)
+from ession.looplab import autokit_cli
+from ession.looplab.autokit_cli import default_out_dir
+from ession.looplab.cutting import prepare
+from ession.looplab.slice_output import write_slices
+from ession.looplab.slicer import COMPARE, PRESETS, cut_for, make_slices, preset_settings
 
 log = logging.getLogger("ession.looplab")
 
 
-def _fraction(text: str) -> float:
-    value = float(text)
-    if not 0.0 <= value <= 1.0:
-        raise argparse.ArgumentTypeError(f"must be between 0 and 1, got {value}")
-    return value
-
-
-def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="loop_lab",
-        description=__doc__,
+        prog="loop_lab", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("input", type=Path, help="Sound file (WAV, FLAC or MP3)")
-    parser.add_argument(
-        "--out", type=Path, default=None,
-        help="Output folder (default: audio/loops/<input name>)",
-    )
-    parser.add_argument(
-        "--style", choices=[*STYLES, "both"], default="both",
-        help="Which style to make (default: both)",
-    )
-    parser.add_argument("--variations", type=int, default=4, help="Variations per style (default 4)")
-    parser.add_argument("--bars", type=int, default=None, help="Loop length in bars (default 4, or 8 with drift)")
-    parser.add_argument("--tempo", type=float, default=None, help="Tempo in BPM (default: from the source)")
-    parser.add_argument("--density", type=_fraction, default=0.5)
-    parser.add_argument("--destruction", type=_fraction, default=0.3)
-    parser.add_argument("--drift", type=_fraction, default=0.0)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--format", choices=Audio.FORMATS, default="wav", help="Output format (default wav)")
-    return parser.parse_args(argv)
-
-
-def default_out_dir(input_path: Path) -> Path:
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", input_path.stem)[:60]
-    return Path("audio") / "loops" / stem
-
-
-def fit_mp3(source: Audio) -> Audio:
-    """``source`` at a sample rate that MP3 can store (unchanged if it is one)."""
-    if source.sample_rate in MP3_SAMPLE_RATES:
-        return source
-    target = 48000 if source.sample_rate > 48000 else 44100
-    log.info("MP3 cannot store %d samples per second; using %d", source.sample_rate, target)
-    return resample(source, target)
+    parser.add_argument("input", type=Path, nargs="?", help="Sound file (WAV, FLAC or MP3)")
+    parser.add_argument("--preset", choices=PRESETS, default="rearrange", help="Default: rearrange")
+    parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
+                        help="Change one setting (can be repeated)")
+    parser.add_argument("--list-settings", action="store_true",
+                        help="Print every setting of the preset and stop")
+    parser.add_argument("--out", type=Path, help="Output folder (default: audio/loops/<input name>)")
+    parser.add_argument("--variations", type=int, help="How many loops (default 6)")
+    parser.add_argument("--compare", choices=COMPARE, help="What differs between the loops")
+    parser.add_argument("--bars", type=int, help="Loop length in bars of four beats")
+    parser.add_argument("--tempo", type=float, help="Tempo of the loop (default: from the source)")
+    parser.add_argument("--source-tempo", type=float, help="Tempo of the source, if known")
+    parser.add_argument("--start", type=float, default=0.0, help="Use the source from this second")
+    parser.add_argument("--end", type=float, help="Use the source up to this second")
+    parser.add_argument("--exclude", default="", metavar="N,N",
+                        help="Numbers of pieces that must not be used, such as 3,7")
+    parser.add_argument("--seed", type=int, help="The same seed gives the same loops (default 0)")
+    parser.add_argument("--format", choices=Audio.FORMATS, default="wav", help="Default: wav")
+    args = parser.parse_args(argv)
+    if args.input is None and not args.list_settings:
+        parser.error("give a sound file")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if "--auto-kit" in argv:
+        argv.remove("--auto-kit")
+        return autokit_cli.main(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args(argv)
-    settings = LoopSettings(
-        styles=STYLES if args.style == "both" else (args.style,),
-        variations=args.variations,
-        bars=args.bars,
-        tempo=args.tempo,
-        density=args.density,
-        destruction=args.destruction,
-        drift=args.drift,
-        seed=args.seed,
-    )
     try:
+        settings = preset_settings(args.preset)
+        for text in args.set:
+            name, equals, value = text.partition("=")
+            if not equals:
+                raise ValueError(f"Write --set NAME=VALUE, not {text!r}")
+            settings.set(name.strip(), value.strip())
+        for name in ("variations", "compare", "bars", "tempo", "seed"):
+            if getattr(args, name) is not None:
+                settings.set(name, getattr(args, name))
+        settings.excluded = tuple(sorted({int(n) - 1 for n in args.exclude.split(",") if n.strip()}))
         settings.validate()
-    except ValueError as err:
+        if args.list_settings:
+            for name, value in settings.values().items():
+                print(f"{name}={'' if value is None else value}")
+            return 0
+        if not args.input.is_file():
+            raise ValueError(f"There is no file {args.input}")
+        audio = Audio.read(args.input)
+        material = prepare(audio, args.input.name, args.source_tempo, args.start, args.end)
+        pieces = cut_for(material, settings)
+        beyond = [i + 1 for i in settings.excluded if not 0 <= i < len(pieces)]
+        if beyond:
+            raise ValueError(f"There are {len(pieces)} pieces, so {beyond} cannot be excluded.")
+        tempo = f"{material.tempo:.2f} BPM ({material.tempo_origin})" if material.tempo else "none"
+        log.info("Source tempo: %s. The recording was cut into %d pieces.", tempo, len(pieces))
+        out = args.out or default_out_dir(args.input)
+        result = write_slices(
+            make_slices(pieces, settings), out, pieces, settings, args.format, args.preset
+        )
+    except (ValueError, sf.LibsndfileError) as err:
         log.error("%s", err)
         return 2
-    out_dir = args.out or default_out_dir(args.input)
-
-    log.info("Reading %s", args.input)
-    if not args.input.is_file():
-        log.error("There is no file %s", args.input)
-        return 2
-    try:
-        source = Audio.read(args.input)
-        if args.format == "mp3":
-            source = fit_mp3(source)
-        analysis = analyze(source)
-    except (ValueError, sf.LibsndfileError) as err:
-        log.error("Cannot use %s: %s", args.input, err)
-        return 2
-    summary = analysis.summary()
-    log.info(
-        "Found %d low, %d middle and %d high hits; tempo estimate: %s",
-        summary["hits"]["low"], summary["hits"]["mid"], summary["hits"]["high"],
-        f"{analysis.tempo:.1f} BPM" if analysis.tempo else "none",
-    )
-    for note in analysis.notes:
-        log.info("%s", note)
-
-    variations = make_loops(analysis, settings)
-    result = write_loops(
-        variations, out_dir, analysis, settings, args.format, source_name=args.input.name
-    )
     for v in result["variations"]:
-        log.info(
-            "%s %d at %g BPM (exact tempo for a DAW grid: %.4f): %s",
-            v["style"], v["variation"], v["tempo"], v["tempo_exact"], v["description"],
-        )
-        for w in v["warnings"]:
-            log.warning("  warning: %s", w)
+        log.info("%s %d, exact tempo %.4f BPM: %s",
+                 v["style"], v["variation"], v["tempo_exact"], v["description"])
     for note in result["notes"]:
-        log.warning("%s", note)
-    log.info("Wrote %d variations to %s", len(variations), out_dir)
-    log.info("Listen: %s", (out_dir / "index.html").resolve())
+        log.info("%s", note)
+    log.info("Listen: %s", (out / "index.html").resolve())
     return 0
 
 

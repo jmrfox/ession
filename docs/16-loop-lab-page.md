@@ -1,8 +1,8 @@
 # 16. The loop lab page
 
-Previous: [The loop lab](15-loop-lab.md) · [Index](README.md)
+Previous: [The loop lab](15-loop-lab.md) · [Index](README.md) · Next: [The auto kit](17-auto-kit.md)
 
-The loop lab turns one recording into loops that you can layer in Audacity. This page explains how to use it in the browser. [Page 15](15-loop-lab.md) explains how the loops are made and how to use the same tool from the command line.
+The loop lab cuts a recording into pieces and makes new loops from them. This page explains how to use it in the browser. [Page 15](15-loop-lab.md) explains the methods behind the controls.
 
 ## Starting and stopping
 
@@ -14,62 +14,58 @@ uv run scripts/loop_lab_gui.py
 
 Your browser opens the page. If it does not, copy the address that the terminal shows, which starts with `http://127.0.0.1`. To stop, press Ctrl+C in the terminal. The loops that you did not save are then deleted. **Limitation:** if you close the terminal window instead, those files can stay behind in your computer's temporary folder, in a folder whose name starts with `ession_loop_lab_`. You can delete it.
 
-The address 127.0.0.1 always means "this computer", so other computers cannot open the page. No public link is made, and the reporting of usage to the makers of Gradio (the library that draws the page) is switched off. Gradio's own list of earlier uses is switched off too.
+The address 127.0.0.1 always means "this computer", so other computers cannot open the page. No public link is made, and the reporting of usage to the makers of Gradio (the library that draws the page) is switched off.
 
 ## 1. Choose a source
 
-Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open this path**. Your file is only read, never changed. If a file cannot be opened, the page says why and closes the recording that was open before, so that you do not make loops from the wrong one.
+Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open this path**. Your file is only read, never changed.
 
-The page then shows:
+- **Source tempo** is found automatically if it is 0. The page says whether the tempo comes from the file name or is an estimate. An estimate can be wrong, so type the right number if you know it.
+- **From** and **To** select a part of the recording in seconds. This is useful for long recordings.
 
-- the **waveform**, which is the height of the sound wave over time;
-- the **hits** that were found, which are moments where the sound suddenly gets louder. They are sorted into low, middle and high by where most of their energy sits in pitch;
-- the estimated **tempo** in beats per minute (BPM). Dotted lines on the waveform show the beats. They are left out when there are more than 80, because they would cover the waveform;
-- the credit line stored in the file, if there is one.
+These three fields take effect when you press Enter or leave the field. If a value cannot be used, the page says so, and no loops are made until you correct it.
 
-The tempo is an estimate and can be wrong. If the dotted lines do not fall on the beats that you hear, type the right number in **Tempo of the source** and press Enter. A tempo that is wrong by exactly a factor of two usually matters little, because each style doubles or halves the tempo into its own range. A recording without clear hits, such as a drone, has no estimate, and the field then shows 0. You can leave it at 0.
+## 2. Look at the pieces, listen, and exclude bad ones
 
-## 2. Choose the settings
+The waveform shows every cut point as an orange line, with the number of the piece above it. Dotted lines are beats.
 
-| Control | What it does |
-| --- | --- |
-| **Density** | How many optional hits play. |
-| **Destruction** | How harsh the result is: distortion, coarser sound and ringing echoes. |
-| **Drift** | How much the loop changes from bar to bar. At 0, every bar of the drums is the same. |
-| **Style** | Breakbeat, hard industrial techno (`techno`), or both. |
-| **Bars** | The length of the loop. **Automatic** means 4 bars, or 8 when drift is above 0. Drift needs 8 or 16 bars. |
-| **Variations of each style** | How many different loops you get for each style. |
-| **Seed** | The number that starts the random choices. The same seed, settings and recording always give the same loops. |
-| **Loop tempo** | Sets the speed of the loops directly, for example to match another track. At 0, the loops follow the source. |
-| **File format** | WAV (the default), FLAC or MP3. MP3 adds a short silence at both ends, so an MP3 loop does not repeat cleanly. |
+- **Click a piece** to hear it. The text below shows its place, its level, and its pitch if pitches were measured.
+- **Exclude this piece** takes it out of all new loops, and it turns red. Where the original order would play it, the most similar remaining piece plays instead. **Use all pieces** brings everything back. **Limitation:** if you also use the whole, uncut sound as a piece, as the preset *Percussion from one sound* does, the excluded part is still heard inside it. Exclude the whole sound too (it is the last piece). Overlapping grains share sound in the same way.
+- **Zoom in** if the pieces are short. The slider then moves along the recording.
+- With the keyboard, select the waveform and use the left and right arrow keys, space to play, and X to exclude.
 
-Press **Make variations**. This usually takes between 5 and 30 seconds, and longer for many or long loops. **Make different ones** raises the seed by one and makes a new set, which is the quickest way to hear other ideas with the same settings.
+The waveform follows the settings for cutting at once. **Limitation:** a new cut makes new pieces, so it also clears the exclusions.
 
-Changing a control does nothing until you press one of these two buttons.
+## 3. Choose the settings
 
-## 3. Listen and mark
+**What do you want to do?** fills in the controls for one of five uses. All controls stay editable. Controls that do not matter to the chosen method are hidden.
 
-Each variation has four players: the mix and its low, percussion and texture layers. Each player repeats its loop, and starting one stops the others. **Limitation:** a browser can leave a tiny gap where a loop starts again. The files themselves join exactly (except MP3), so judge the join in Audacity.
+- **How to cut** and **How to order** hold the main controls. Open **Repeats, timing and accents** for phrases, rests, swing and others.
+- **What to do to each piece** does nothing until you raise a chance. For example, a chance of 0.2 for **Reverse** plays about one fifth of the pieces backwards. The move of all pieces by semitones and the evening of loudness are also here, and are also off by default.
+- **Move notes within the key** is for bass lines. The page says how many pieces have no clear pitch. Those are never moved.
+- **Loop** holds the number of variations, the length, the tempo and the seed. **What differs between the variations** lets you compare only the random choices, all ways to order, or an amount of change that rises from 0 to 1.
 
-Press **Mark as favourite** below a variation that you like. It is added to the list under **Favourites**, and it stays there when you make new variations or open another recording. **Limitation:** reloading the page empties the list, so save first.
+Changing a control does not change loops that you already made. Press **Make variations** to use the new values. **Make different ones** raises the seed by one, which gives other random choices with the same settings.
 
-## 4. Save
+## 4. Listen and mark
 
-Press **Save favourites** to save every ticked variation in the list. Untick one to leave it out. The default folder is `audio/favourites/` in the project, which git ignores. You can type another folder, and it is created if it does not exist.
+Every player repeats its loop, and starting one stops the others. If an order uses several patterns at once, each pattern also has its own player and its own file. **Limitation:** a browser can leave a tiny gap where a loop starts again. The files themselves join exactly (except MP3), so judge the join in Audacity.
 
-Each favourite gets a new folder of its own, named after the recording, style, tempo, seed and variation. If that name is already used, a number is added, so nothing is overwritten. If a save stops early, for example because the disk is full, the page lists what was saved and keeps the rest in the list. The folder holds:
+Press **Mark as favourite** below a loop that you like. It stays in the list when you make new variations or open another recording. **Limitation:** reloading the page empties the list, so save first.
 
-- the mix and the three layers, which are the same files that you heard;
-- `loops.json`, a text file with every setting and the exact tempo;
-- `index.html`, a small page that plays the four files.
+## 5. Save
+
+Press **Save favourites** to save every ticked loop. The default folder is `audio/favourites/` in the project, which git ignores. Each favourite gets a new folder, and nothing is overwritten. The folder holds the sound files that you heard, `loops.json` with every setting, the excluded pieces and the order of the pieces, and `index.html`, a small page that plays the files.
 
 The sound files keep the `artist` and `comment` tags of your recording. Freesound puts its credit line there.
 
 ## Using the loops in Audacity
 
-Import the three layers and leave them at time zero. They have the same length, and together at full volume they make the mix.
+Set the tempo of the project to the **exact tempo** shown above the players, and not to the rounded one in the file name. If a loop has several voices, import them all at time zero. Together at full volume they make the mix.
 
-Set the tempo of the project to the **exact tempo** shown above the players, for example 160.7924 BPM, and not to the rounded one in the file name. The two differ by less than 0.05%, because each sixteenth note is a whole number of samples. With the exact tempo, the grid of Audacity, FL Studio or Reaper stays in line with the loop.
+## The auto kit
+
+At the bottom of the settings is **Auto kit (in development)**, which is closed by default. It is the older automatic drum kit with fixed drum roles and a synthesized techno kick. [Page 17](17-auto-kit.md) describes it. The controls for cutting, ordering and treating pieces do not affect it.
 
 ## References
 

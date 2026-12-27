@@ -53,7 +53,7 @@ necessary.
 | `EuclideanRhythm`, `bjorklund` | Spread a number of beats as evenly as possible over a number of steps (3 over 8 gives `x..x..x.`), using the Bjorklund algorithm. Beats become notes and the other steps become rests. A list of pitches can be laid over the beats. |
 | `LSystem` | Rewrites a short text again and again with rules, so it grows in a self-similar (fractal) way, then reads it as a melody: play a note or rest, step up or down a scale, make notes longer or shorter, and return to an earlier pitch. |
 | `ToneGraph` | A network of pitches joined by one-way, weighted arrows. Makes melodies by a random walk (heavier arrows are more likely), the shortest or most likely route between two pitches, or an Eulerian path (a route that uses every arrow once). |
-| `ession.looplab` | The loop lab: turns one recording into loops in two styles, breakbeat and hard industrial techno, each as aligned layers and a rough mix (see below). |
+| `ession.looplab` | The loop lab: cuts one recording into pieces, puts them in a new order, optionally changes them, and writes the result as exact loops (see below). |
 
 ## Examples
 
@@ -198,130 +198,80 @@ random walk stops early if it reaches a pitch with no arrows leaving it, and
 an L-system's text can grow very fast, so use few `iterations`. The setting
 `max_notes` limits how many notes are played, not how far the text grows.
 
-### The loop lab: loops to layer in Audacity
+### The loop lab: new loops from one recording
 
-The loop lab takes one sound file (WAV, FLAC or MP3) and writes several
-loops from it in one command:
-
-```sh
-uv run scripts/loop_lab.py my_sample.wav
-```
-
-The files go into `audio/loops/my_sample/` (choose another folder with
-`--out`). Open `index.html` in that folder to play every variation in a
-browser. [Page 15 of the guide](docs/15-loop-lab.md) explains the mathematics
-of each step.
-
-What it does:
-
-1. **Analysis.** It finds the *hits* (moments where the sound suddenly
-   gets louder, such as drum strokes) and sorts each one into low (kicks,
-   bass), middle (snares and most other sounds) or high (hi-hats, hiss)
-   by where its energy sits in pitch. It also guesses the tempo. The guess
-   can be off by a factor of two, so each style doubles or halves it into
-   its own range (breakbeat 120 to 180 BPM, techno 130 to 160 BPM);
-   `--tempo` sets the tempo by hand. Whichever way the tempo is chosen,
-   the loops really play at a slightly different tempo, less than 0.05%
-   away (the reason is under **Loops** below). For example, 145 BPM at
-   44,100 samples per second becomes 145.0022 BPM, and 160.8 BPM becomes
-   160.7924 BPM. To make the grid of Audacity or another music program
-   (a *DAW*, digital audio workstation) match the loops exactly, type in
-   this exact tempo, not the one in the file name. The command prints it,
-   the listening page shows it, and `loops.json` records it as
-   `tempo_exact`. It equals 15 × sample rate ÷ samples per sixteenth note.
-   A source with fewer than four clear
-   hits, such as a drone, is treated as a texture: no tempo is guessed,
-   the style's default tempo is used (140 or 145 BPM), and the percussion
-   is cut from the source's loudest moments.
-2. **Loops.** Each loop lasts exactly a whole number of bars (4 by
-   default). To make that possible, one sixteenth note is rounded to a
-   whole number of samples, and everything else is built from whole
-   sixteenths. So every hit lands exactly on a sample, timing errors
-   never add up on repeat, and loops of 4, 8 or 16 bars at the same
-   tempo stay in line in Audacity however often they repeat. The cost
-   is the small tempo difference described under **Analysis** above.
-   Sound that runs past the end, such as a reverb tail,
-   is wrapped around to the start, so the loop repeats without a click.
-   The variations use different parts of the source for their texture; a
-   short source has few parts, so the same part then starts at another
-   bar or beat.
-   Breakbeat uses patterns loosely after classic funk breaks, with swing;
-   techno uses a steady kick on every beat. The techno kick is
-   **synthesized** (a sine wave falling in pitch, tuned to the source's
-   strongest low frequency and distorted), with the attack of one of the
-   source's low hits layered on top when there is one. Its rumbling tail
-   is the kick's own reverb, distorted, darkened and pushed down at each
-   kick; it takes turns between four rhythms (swell, rolling,
-   offbeat and gallop). All other sounds come from the source.
-3. **Output.** Each variation is written as three layers of exactly the
-   same length (`low`, `perc` and `texture`) and a rough `mix`. Import
-   the layers into Audacity at time zero and they line up; at full
-   volume together they make the mix. No WAV or FLAC file goes above
-   -1 dBFS (about 0.89 of full scale), so nothing clips; MP3 encoding
-   changes the peaks a little (0.95 was measured). File names carry the style,
-   tempo and variation, for example `techno_145bpm_v2_low.wav`.
-   `loops.json` records the analysis and every choice that was made.
-   Every file also gets the source file's `artist` and `comment` tags
-   (Freesound puts its credit line there) and its own name as `title`.
-
-Settings, each from 0 to 1:
-
-- `--density` (default 0.5): how many optional hits play. Without
-  `--drift`, raising it only adds hits; it never swaps them for others.
-- `--destruction` (default 0.3): how harsh. It raises distortion, bit
-  and sample-rate reduction (coarser, grittier sound) and resonant
-  feedback (a very short echo fed back into itself, so it rings at a
-  pitch tuned to the source). Part of the original rise and fall in
-  loudness is put back afterwards, so harsh loops keep their rhythm.
-- `--drift` (default 0): how much the loop changes from bar to bar. With
-  drift the loop is 8 bars long (or 16 with `--bars 16`); the changes
-  grow towards the middle and fade out towards the end, so the loop
-  still joins up. With 0, every bar of the drums is the same; the
-  texture can still last several bars before it repeats.
-
-Other options: `--style breakbeat`, `--style techno` or `--style both`
-(the default); `--variations` (default 4 per style); `--seed` (the same
-seed, settings and file always give the same loops); `--format wav`
-(the default), `flac` or `mp3`. MP3 files carry a short silence at the
-start and end, so MP3 loops do not repeat seamlessly; use WAV or FLAC
-for loops.
-
-Randomness only chooses between musical options (which pattern, which
-hit plays which part, which bars change with drift); it is never the
-sound itself. If the percussion and texture still end up mostly shapeless
-noise, the command warns; this is measured by *spectral flatness*, which
-is near 0 for a clear tone and about 0.56 for white noise, and the
-warning starts at 0.25. The measure can miss noise from a
-destruction of about 0.3 upwards, so the command also says when the source itself is noise.
-
-The command stops with a message if the source is missing, silent,
-damaged, shorter than 0.05 seconds or has more than two channels.
-
-Limitations: the band sorting is rough (a kick with a loud click can
-land in the middle band); a phase vocoder stretches the texture to the
-tempo, which smears sharp attacks; the first run takes about ten
-seconds longer while librosa prepares itself; and the tests check
-numbers (lengths, alignment, levels, formats, repeatability), not
-whether the loops sound good.
-
-### The loop lab in your browser
-
-The same loop lab can be used as a page in the browser, without typing
-settings in a terminal. This one command starts it and opens the page:
+The loop lab cuts one sound file (WAV, FLAC or MP3) into pieces, plays the
+pieces in a new order, and writes the results as loops. Everything you hear
+comes from the recording. The easiest way to use it is the page in your
+browser:
 
 ```sh
 uv run scripts/loop_lab_gui.py
 ```
 
-Drop in a WAV, FLAC or MP3 file (or type its path), press **Make
-variations**, listen to each mix and its layers, mark the ones you like,
-and press **Save favourites**. They are saved in `audio/favourites/`
-unless you choose another folder, and earlier saves are never overwritten.
-Loops that you do not save are deleted when you stop the program with
-Ctrl+C in the terminal. The page is only reachable from your own
-computer. The [guide page](docs/16-loop-lab-page.md) explains every
-control. The page is built with [Gradio](https://www.gradio.app), a
-library that makes web pages from Python.
+Drop in a file, choose what you want to do, press **Make variations**, mark
+the loops you like, and press **Save favourites**. The page shows where the
+recording is cut. Click a piece to hear it, and exclude pieces that you do not
+want. The page is only reachable from your own computer. Loops that you do not
+save are deleted when you stop the program with Ctrl+C in the terminal. The page
+is built with [Gradio](https://www.gradio.app), a library that makes web pages
+from Python. [Page 16 of the guide](docs/16-loop-lab-page.md) explains every
+part of it.
+
+There are three separate choices:
+
+1. **How to cut:** at hits (moments where the sound suddenly gets louder), at
+   loudness changes, into pieces of equal energy, at notes, on the beat grid,
+   into equal pieces, or into grains (very short pieces).
+2. **How to order:** close to the original with a chosen amount of change,
+   shuffled, by similarity, with a Euclidean pattern, an L-system or a tone
+   graph, or with a Markov chain that learned which kind of piece followed
+   which.
+3. **What to do to each piece:** nothing by default. Twelve effects, such as
+   pitch, reverse and distortion, each have a chance and an amount.
+
+The same can be done with one command:
+
+```sh
+uv run scripts/loop_lab.py my_break.wav --preset hits
+```
+
+| Preset | Use |
+| --- | --- |
+| `rearrange` (the default) | cut a drum loop on the beat grid and exchange some of the pieces |
+| `hits` | cut a drum loop into one piece per hit and play them in a new order |
+| `bass` | cut a bass line at its notes and make a new line |
+| `oneshot` | make percussion from one single sound |
+| `texture` | make a track from grains of an unstructured sound |
+
+`--set NAME=VALUE` changes any setting, for example `--set
+order.method=markov` or `--set chance.reverse=0.2`. `--list-settings` prints
+them all, and `--help` explains the other options. The files go into
+`audio/loops/my_break/`, or the folder given with `--out`. Open `index.html`
+there to listen. `loops.json` records every setting and the order of the
+pieces. Every sound file keeps the `artist` and `comment` tags of the source,
+where Freesound puts its credit line.
+
+Each loop lasts exactly a whole number of bars. For this, one sixteenth note is
+rounded to a whole number of samples, so the real tempo differs slightly from
+the requested one (by less than 0.05% at usual tempos). To make the grid of
+Audacity or another music program match, type in the **exact tempo** that the
+program shows. Sound that runs past the end is wrapped around to the start, so
+loops repeat without a click. MP3 files are the exception, because they carry a
+short silence at both ends.
+
+Limitations: the tempo estimate can be wrong, most often by a factor of two, so
+set it by hand if you know it. Soft hits in a dense recording are missed. Pitch
+detection fails for noise, drums and chords; the program says for how many
+pieces it failed, and never moves those within the key. The tests check numbers
+such as lengths, cut points and spectra, and not whether a loop sounds good.
+[Page 15 of the guide](docs/15-loop-lab.md) explains the methods and their
+mathematics.
+
+The older automatic drum kit, with fixed drum roles and a synthesized techno
+kick, is still in development. It is a separate command, `uv run
+scripts/loop_lab.py --auto-kit my_sample.wav`, and a closed section at the
+bottom of the page's settings. See [page 17](docs/17-auto-kit.md).
 
 ### Example scripts in `scripts/`
 
@@ -330,7 +280,7 @@ library that makes web pages from Python.
 - `grain_cloud.py` turns a recording into a grain cloud (see above).
 - `melody_rhythm_example.py` writes Euclidean rhythm, L-system and tone
   graph examples (see above).
-- `loop_lab.py` turns one sound file into loops (see above).
+- `loop_lab.py` cuts one sound file into pieces and makes new loops (see above).
 - `loop_lab_gui.py` opens the loop lab as a page in the browser (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
