@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 from pathlib import Path
@@ -38,7 +39,19 @@ def write_slices(
     material = pieces.material
     credit = credit_of(material.audio)
     entries = []
+    seen: dict[bytes, int] = {}
     for var in variations:
+        warnings = []
+        if not var.events:
+            warnings.append("This loop is silent: every event was left out.")
+        elif not var.mix.any():
+            warnings.append("This loop is silent: nothing audible is left of its pieces.")
+        same = seen.setdefault(hashlib.sha256(var.mix.tobytes()).digest(), var.index)
+        if var.mix.any() and same != var.index:
+            warnings.append(
+                f"This loop is the same as variation {same}. Raise the change, use more pieces, "
+                "or choose another order to get different loops."
+            )
         own = variation_settings(settings, var.index - 1)
         stem = f"{own.order.method}_{var.tempo:g}bpm_seed{settings.seed}_v{var.index}"
         files = {}
@@ -64,7 +77,7 @@ def write_slices(
             "order": [
                 [round(e.start / var.sample_rate, 4), e.piece + 1] for e in var.events
             ],
-            "warnings": [] if var.events else ["This loop is silent: every event was left out."],
+            "warnings": warnings,
             "files": files,
         })
     remarks = [*material.notes, *pieces.notes]

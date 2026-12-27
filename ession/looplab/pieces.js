@@ -168,7 +168,7 @@ element.addEventListener("input", (event) => {
 });
 element.addEventListener("keydown", (event) => {
   if (!data || event.target.dataset.part !== "canvas") return;
-  const keys = { ArrowLeft: "previous", ArrowRight: "next", " ": "play", Enter: "play", x: "toggle" };
+  const keys = { ArrowLeft: "previous", ArrowRight: "next", " ": "play", Enter: "play", x: "toggle", X: "toggle" };
   if (!keys[event.key]) return;
   event.preventDefault();
   actions[keys[event.key]]();

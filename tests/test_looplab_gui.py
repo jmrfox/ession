@@ -259,7 +259,7 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     values[names.index("Where to cut")] = "hits"
     values[names.index("Variations")] = 2
     with pytest.raises(gui.gr.Error, match="do not match"):
-        list(steps["make"](opened, [], "hits", "wav", *values))
+        list(steps["make"](opened, [], "hits", "wav", 120, 0, 0, *values))
     opened, excluded, text, view = steps["recut"](opened, *values)
     assert "16 pieces" in text and json.loads(view)["id"] == opened.number
 
@@ -268,11 +268,14 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     old = gui.gr.SelectData(None, {"index": opened.number - 1, "value": [1], "selected": True})
     assert steps["exclude"](opened, old) == gui.gr.skip()
 
-    *_, (loops, status) = steps["make"](opened, [0, 5], "hits", "wav", *values)
+    *_, (loops, status) = steps["make"](opened, [0, 5], "hits", "wav", 120, 0, 0, *values)
     assert status == "" and len(loops.summary["variations"]) == 2
     assert loops.summary["settings"]["excluded_pieces"] == [1, 6]
     played = {piece for v in loops.summary["variations"] for _, piece in v["order"]}
     assert not played & {1, 6}
+
+    with pytest.raises(gui.gr.Error, match="not in use"):
+        list(steps["make"](opened, [], "hits", "wav", 120, 500, 0, *values))
 
     entry = loops.summary["variations"][0]
     folder = session.save_favourite(Favourite(loops, entry), tmp_path / "keep")

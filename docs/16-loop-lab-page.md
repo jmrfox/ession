@@ -23,14 +23,14 @@ Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open th
 - **Source tempo** is found automatically if it is 0. The page says whether the tempo comes from the file name or is an estimate. An estimate can be wrong, so type the right number if you know it.
 - **From** and **To** select a part of the recording in seconds. This is useful for long recordings.
 
-These three fields take effect when you press Enter or leave the field.
+These three fields take effect when you press Enter or leave the field. If a value cannot be used, the page says so, and no loops are made until you correct it.
 
 ## 2. Look at the pieces, listen, and exclude bad ones
 
 The waveform shows every cut point as an orange line, with the number of the piece above it. Dotted lines are beats.
 
 - **Click a piece** to hear it. The text below shows its place, its level, and its pitch if pitches were measured.
-- **Exclude this piece** takes it out of all new loops, and it turns red. Where the original order would play it, the most similar remaining piece plays instead. **Use all pieces** brings everything back.
+- **Exclude this piece** takes it out of all new loops, and it turns red. Where the original order would play it, the most similar remaining piece plays instead. **Use all pieces** brings everything back. **Limitation:** if you also use the whole, uncut sound as a piece, as the preset *Percussion from one sound* does, the excluded part is still heard inside it. Exclude the whole sound too (it is the last piece). Overlapping grains share sound in the same way.
 - **Zoom in** if the pieces are short. The slider then moves along the recording.
 - With the keyboard, select the waveform and use the left and right arrow keys, space to play, and X to exclude.
 

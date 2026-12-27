@@ -267,7 +267,8 @@ def _controls() -> dict[str, gr.components.Component]:
             slider("order.tightness", "Tightness", 0, 1, 0.05,
                    "Moves events towards the nearest sixteenth note. 1 puts them exactly on it.")
             slider("order.swing", "Swing", 0, 0.7, 0.05,
-                   "How late every second sixteenth note is, as a share of its length.")
+                   "How late every second sixteenth note is, as a share of its length. Nothing "
+                   "changes if no piece starts there, for example with pieces of 2 sixteenths.")
     with gr.Accordion("What to do to each piece (nothing by default)", open=False):
         choice("treat.fit", "If a piece is longer or shorter than the time until the next one", FITS)
         slider("treat.transpose", "Move all pieces (semitones)", -48, 48, 1, "12 is one octave.")
@@ -390,12 +391,17 @@ def build_page(work: Path) -> gr.Blocks:
             return gr.skip()  # from a cut that is no longer shown
         return [i for i in event.value if 0 <= i < len(opened.pieces)]
 
-    def make(opened, excluded, preset, fmt, *values):
+    def make(opened, excluded, preset, fmt, tempo, start, end, *values):
         yield gr.skip(), "**Making variations.**"
         try:
             with explained():
                 if opened is None:
                     raise ValueError("Open a sound file first, and wait until it is shown.")
+                if opened.part != (tempo, start, end):
+                    raise ValueError(
+                        "The source tempo, From or To on the page is not in use. Correct the "
+                        "field, press Enter in it, and wait until the waveform shows the part."
+                    )
                 settings = session.slice_settings(dict(zip(controls, values)), tuple(excluded))
                 if not session.same_cut(opened.pieces, opened.material, settings):
                     raise ValueError(
@@ -463,7 +469,7 @@ def build_page(work: Path) -> gr.Blocks:
                     file_types=[f".{f}" for f in Audio.FORMATS], height=140,
                 )
                 typed = gr.Textbox(
-                    label="Or type the path of a file", placeholder="D:/Sounds/break.wav"
+                    label="Or type the path of a file", placeholder="C:/my sounds/loop.wav"
                 )
                 open_button = gr.Button("Open this path")
                 with gr.Row():
@@ -619,7 +625,7 @@ def build_page(work: Path) -> gr.Blocks:
         )
 
         making = dict(
-            fn=make, inputs=[opened_state, excluded_state, preset, fmt, *values],
+            fn=make, inputs=[opened_state, excluded_state, preset, fmt, *part, *values],
             outputs=[set_state, status], show_progress="hidden",
         )
         make_button.click(**making, **SOURCE_QUEUE)

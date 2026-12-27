@@ -312,6 +312,33 @@ def test_palette_rests_and_tightness(drums):
     assert all(abs(e.start / grid.step - round(e.start / grid.step)) < 1e-9 for e in tight)
 
 
+def test_a_sound_shorter_than_half_a_grid_piece_is_one_piece():
+    pieces = cut(prepare(one_shot(), tempo=60), CutSettings("beats", division=16))
+    assert [(p.start, p.end) for p in pieces.pieces] == [(0, len(pieces.material.audio))]
+
+
+@pytest.mark.parametrize("lead", (0.0, 0.01, 0.015, 0.03, 0.1))
+@pytest.mark.parametrize("method", [m for m in CUTS if m != "grains"])
+def test_the_first_hit_is_played_after_a_silent_start(method, lead):
+    data = drum_loop().to_stereo().data
+    padded = np.concatenate([np.zeros((int(lead * SR), 2)), data, np.zeros((3000, 2))])
+    material = prepare(Audio(padded, SR), tempo=140)
+    settings = SliceSettings(cut=CutSettings(method))
+    pieces = cut_for(material, settings)
+    first = render(pieces, settings).events[0]
+    assert first.start == 0
+    piece = pieces.pieces[first.piece]
+    assert piece.start <= (lead + 0.005) * SR and piece.end > lead * SR
+
+
+def test_moved_events_still_end_when_the_next_one_starts(drums):
+    settings = OrderSettings("original", swing=0.5, rhythm="even", step=1)
+    _, grid, events = ordered(drums, settings, bars=1)
+    for a, b in zip(events, events[1:]):
+        assert a.start + a.length == pytest.approx(b.start)
+    assert events[-1].start + events[-1].length == pytest.approx(grid.length)
+
+
 @pytest.mark.parametrize("rule", ("F", "F=", "F=++", "Q=F", "F=F?"))
 def test_bad_rules_are_explained(rule):
     with pytest.raises(ValueError, match="rule|F"):
@@ -351,6 +378,44 @@ def test_each_effect_gives_finite_audible_sound(bass, name):
     out, _ = treat(pieces.raw(1), SR, settings, chosen, 6000, 2700, pieces.fade, pieces.fade)
     assert np.all(np.isfinite(out)) and np.sqrt(np.mean(out**2)) > 0.001
     assert not np.array_equal(out, pieces.sound(1))
+
+
+@pytest.mark.parametrize("name", EFFECTS)
+def test_no_effect_ends_with_a_click(bass, name):
+    pieces = cut(bass, CutSettings("beats", division=1))
+    for amount in (EFFECTS[name].low, EFFECTS[name].high):
+        for u in (0.1, 0.9):
+            for number in (0, 3):
+                out, _ = treat(
+                    pieces.raw(number), SR, TreatSettings(), {name: (amount, u)},
+                    5512, 5512, pieces.fade, pieces.fade,
+                )
+                peak = max(np.abs(out).max(), np.abs(pieces.raw(number)).max())
+                assert np.abs(out[[0, -1]]).max() <= 0.03 * peak
+
+
+def test_reverb_and_ringing_keep_the_level(bass):
+    raw = cut(bass, CutSettings("equal", count=8)).raw(1)
+    plain, _ = treat(raw, SR, TreatSettings(), {}, 1, 1, 88, 88)
+    dry, _ = treat(raw, SR, TreatSettings(), {"reverb": (0.0, 0.5)}, 1, 1, 88, 88)
+    assert np.abs(dry).max() == pytest.approx(np.abs(plain).max(), rel=0.02)
+    ringing, _ = treat(raw, SR, TreatSettings(), {"ring": (1.0, 0.5)}, 1, 1, 88, 88)
+    level = [np.sqrt(np.mean(x[: len(plain)] ** 2)) for x in (plain, ringing)]
+    assert level[1] == pytest.approx(level[0], rel=0.05)
+
+
+def test_very_large_changes_of_pitch_are_possible(bass):
+    raw = cut(bass, CutSettings("equal", count=8)).raw(1)
+    out, _ = treat(raw, SR, TreatSettings(transpose=48), {}, 1, 1, 88, 88, semitones=48)
+    assert np.all(np.isfinite(out))
+
+
+def test_ringing_does_not_depend_on_earlier_measurements(bass):
+    settings = preset_settings("rearrange")
+    settings.set("chance.ring", 1)
+    fresh, measured = cut_for(bass, settings), cut_for(bass, settings)
+    measured.measure_pitches()
+    assert np.array_equal(render(fresh, settings).mix, render(measured, settings).mix)
 
 
 @pytest.mark.parametrize("fit", FITS)
@@ -542,6 +607,51 @@ def test_files_have_credit_length_and_voices(tmp_path, fmt):
     assert saved["settings"]["excluded_pieces"] == [2]
     assert not any(piece == 2 for _, piece in entry["order"])
     assert "a credit line" in (tmp_path / "index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("sr, tempo, volume", (
+    (22050, 87, 1.0), (32000, 200, 0.3), (44100, 60, 0.0005), (48000, 113, 0.01), (96000, 174, 1.0),
+))
+def test_cutting_does_not_depend_on_rate_tempo_or_volume(sr, tempo, volume):
+    """Low, bright and noisy hits on every eighth note, at known times."""
+    rng = np.random.default_rng(3)
+    slot = int(30 / tempo * sr)
+    t = np.arange(slot) / sr
+    sounds = (
+        np.sin(2 * np.pi * 55 * t) * np.exp(-t / 0.1),
+        rng.normal(size=slot) * 0.2 * np.exp(-t / 0.02),
+        np.sin(2 * np.pi * 440 * t) * np.exp(-t / 0.08),
+    )
+    data = np.concatenate([sounds[i % 3] for i in range(16)]) * 0.5
+    material = prepare(Audio(data * volume, sr), tempo=tempo)
+    hits = find_hits(material, 0.5, 60)
+    assert len(hits) == 16
+    assert np.abs(hits - np.arange(16) * slot).max() < 0.012 * sr
+    loud = prepare(Audio(data, sr), tempo=tempo)
+    for name in PRESETS:
+        settings = preset_settings(name)
+        # Rounding can move a cut by a few samples, but not change the number.
+        starts = [[p.start for p in cut_for(m, settings).pieces] for m in (material, loud)]
+        assert len(starts[0]) == len(starts[1])
+        assert np.abs(np.subtract(*starts)).max() <= 0.001 * sr
+
+
+def test_rhythm_and_sounds_can_come_from_two_recordings(drums):
+    sounds = cut(prepare(bass_line(sr=48000), tempo=97), CutSettings("notes"))
+    rhythm = cut(drums, CutSettings("hits"))
+    loop = render(sounds, SliceSettings(order=OrderSettings("shuffle")), rhythm=rhythm)
+    assert loop.sample_rate == 48000 and loop.tempo == drums.tempo
+    ratio = 48000 / drums.sample_rate
+    starts = [p.start * ratio for p in rhythm.pieces]
+    assert np.allclose([e.start for e in loop.events][: len(starts)], starts, atol=48)
+
+
+def test_equal_variations_are_reported(drums, tmp_path):
+    settings = SliceSettings(variations=2)  # nothing is random
+    pieces = cut_for(drums, settings)
+    summary = write_slices(make_slices(pieces, settings), tmp_path, pieces, settings)
+    first, second = (v["warnings"] for v in summary["variations"])
+    assert first == [] and "same as variation 1" in second[0]
 
 
 def test_command_line(tmp_path, capsys):

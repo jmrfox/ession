@@ -105,7 +105,7 @@ where $q$ is the **similarity** setting. With $q = 1$ only the most similar piec
 
 ### Rhythm
 
-The order says *which* piece plays, and the rhythm says *when*. There are three rhythms: the cut points of the recording, stretched to the tempo of the loop; the natural length of each chosen piece, rounded to sixteenth notes; or even steps. Euclidean and L-system patterns have a rhythm of their own.
+The order says *which* piece plays, and the rhythm says *when*. There are three rhythms: the cut points of the recording, stretched to the tempo of the loop; the natural length of each chosen piece, rounded to sixteenth notes; or even steps. If the recording does not start on its first beat, the rhythm of the recording starts with the piece that contains the first beat. Euclidean and L-system patterns have a rhythm of their own.
 
 A **phrase** of a few bars can repeat, with a chance that single events change at each repeat. Repetition is what lets a listener hear a pattern in an unstructured sound. Other settings leave out events, vary their loudness, delay every second sixteenth note (**swing**) or pull events onto the grid.
 
