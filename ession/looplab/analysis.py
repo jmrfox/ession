@@ -18,7 +18,7 @@ loudest moments of the texture instead.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import librosa
 import numpy as np
@@ -274,6 +274,36 @@ def resample(audio: Audio, sample_rate: int) -> Audio:
     return out
 
 
+def beat_grid(hits: list[Hit], tempo: float, sr: int, length: int) -> np.ndarray:
+    """Sample positions of a regular grid of beats over ``length`` samples.
+
+    The grid is lined up with the strongest low hit (a kick usually falls
+    on a beat), or with the strongest hit if none is low. Without any
+    hits it starts at the beginning of the source.
+    """
+    period = 60.0 / tempo * sr
+    first = 0.0
+    if hits:
+        lows = [h for h in hits if h.band == "low"] or hits
+        anchor = max(lows, key=lambda h: h.strength).start
+        first = anchor - period * np.floor(anchor / period)
+    return np.round(np.arange(first, length, period)).astype(int)
+
+
+def with_tempo(analysis: SourceAnalysis, tempo: float) -> SourceAnalysis:
+    """A copy of ``analysis`` with the source's tempo corrected by hand."""
+    if not 40 <= tempo <= 300:
+        raise ValueError(f"The source tempo must be between 40 and 300 BPM, got {tempo:g}")
+    return replace(
+        analysis,
+        tempo=float(tempo),
+        beat_starts=beat_grid(
+            analysis.hits, tempo, analysis.sample_rate, len(analysis.audio)
+        ),
+        notes=[*analysis.notes, f"The source tempo was set by hand to {tempo:g} BPM."],
+    )
+
+
 def analyze(audio: Audio) -> SourceAnalysis:
     """Find hits, sort them into bands, and estimate the tempo.
 
@@ -349,14 +379,7 @@ def analyze(audio: Audio) -> SourceAnalysis:
     beat_starts = np.array([], dtype=int)
     if has_clear_hits:
         tempo = estimate_tempo(envelope, sr, audio.duration)
-        # A regular grid of beats, anchored on the strongest low hit (a
-        # kick usually falls on a beat), or the strongest hit if none
-        # is low.
-        lows = [h for h in hits if h.band == "low"] or hits
-        anchor = max(lows, key=lambda h: h.strength).start
-        period = 60.0 / tempo * sr
-        first = anchor - period * np.floor(anchor / period)
-        beat_starts = np.round(np.arange(first, len(mono), period)).astype(int)
+        beat_starts = beat_grid(hits, tempo, sr, len(mono))
     else:
         notes.append(
             f"Found only {len(hits)} clear hits, so the source is treated "

@@ -1,0 +1,243 @@
+"""Tests for the logic behind the loop lab's browser page.
+
+They also start the real page once, on this computer only, to check that
+it answers and that it hands out only its own files.
+"""
+
+import json
+from dataclasses import replace
+
+import httpx
+import numpy as np
+import pytest
+import soundfile as sf
+from test_looplab import SR, drone, drum_loop
+
+from ession import Audio
+from ession.looplab import LAYERS, gui, session
+from ession.looplab.session import Favourite
+
+CREDIT = "crunchy by someone -- https://freesound.org/s/1/ -- License: Attribution 4.0"
+
+
+@pytest.fixture(scope="module")
+def drum_file(tmp_path_factory):
+    audio = drum_loop()
+    audio.metadata = {"artist": "someone", "comment": CREDIT}
+    return audio.write(tmp_path_factory.mktemp("in") / "my break.wav")
+
+
+@pytest.fixture(scope="module")
+def source(drum_file):
+    return session.load_source(drum_file)
+
+
+def settings(**changes):
+    values = dict(
+        style="techno", variations=1, bars="1", loop_tempo=None,
+        density=0.5, destruction=0.3, drift=0, seed=0,
+    )
+    return session.loop_settings(**{**values, **changes})
+
+
+@pytest.fixture(scope="module")
+def loops(source, tmp_path_factory):
+    return session.make_set(source, settings(), "wav", tmp_path_factory.mktemp("work"))
+
+
+def test_typed_path_accepts_quotes_and_short_paths(tmp_path):
+    assert session.typed_path(f' "{tmp_path}" ') == tmp_path
+    assert session.typed_path("audio/x.wav") == session.PROJECT / "audio" / "x.wav"
+    with pytest.raises(ValueError):
+        session.typed_path('  ""')
+
+
+def test_load_source_explains_bad_files(tmp_path):
+    with pytest.raises(ValueError, match="no file"):
+        session.load_source(tmp_path / "missing.wav")
+    other = tmp_path / "notes.txt"
+    other.write_text("hello")
+    with pytest.raises(ValueError, match="WAV, FLAC or MP3"):
+        session.load_source(other)
+
+
+def test_load_source_explains_damaged_and_surround_files(tmp_path):
+    damaged = tmp_path / "damaged.wav"
+    damaged.write_bytes(b"this is not sound" * 50)
+    with pytest.raises(ValueError, match="damaged.wav could not be read as sound"):
+        session.load_source(damaged)
+    surround = tmp_path / "surround.wav"
+    sf.write(surround, np.zeros((SR, 6)), SR)
+    with pytest.raises(ValueError, match="surround.wav has 6 channels"):
+        session.load_source(surround)
+
+
+def test_tempo_as_shown_keeps_the_estimate(source):
+    estimate = source.analysis.tempo
+    assert session.corrected(source, None) is source.analysis
+    assert session.corrected(source, 0) is source.analysis
+    assert session.corrected(source, round(estimate, 2)) is source.analysis
+
+
+def test_corrected_tempo_moves_the_beats(source):
+    fixed = session.corrected(source, 90)
+    assert fixed.tempo == 90
+    assert np.allclose(np.diff(fixed.beat_starts), 60 / 90 * SR, atol=1)
+    assert source.analysis.tempo != 90  # the original is unchanged
+    with pytest.raises(ValueError, match="between 40 and 300"):
+        session.corrected(source, 20)
+
+
+def test_tempo_can_be_given_to_a_source_without_hits(tmp_path):
+    source = session.load_source(drone().write(tmp_path / "drone.wav"))
+    assert source.analysis.tempo is None
+    fixed = session.corrected(source, 100)
+    assert fixed.beat_starts[0] == 0
+    made = session.make_set(source, settings(style="breakbeat"), "wav", tmp_path, 75)
+    assert made.summary["variations"][0]["tempo"] == 150
+
+
+def test_loop_settings_from_the_controls():
+    assert settings(style="both").styles == ("breakbeat", "techno")
+    assert settings(style="techno").styles == ("techno",)
+    assert settings(bars="auto", drift=0.5).resolved_bars() == 8
+    assert settings(seed=None).seed == 0
+    assert settings(loop_tempo=0).tempo is None
+    with pytest.raises(ValueError, match="8 or 16"):
+        settings(bars="4", drift=0.5)
+    with pytest.raises(ValueError, match="seed"):
+        settings(seed=-1)
+
+
+def test_each_set_has_its_own_folder(source, tmp_path):
+    first = session.make_set(source, settings(), "wav", tmp_path)
+    second = session.make_set(source, settings(), "wav", tmp_path)
+    assert (first.number, second.number) == (1, 2)
+    assert first.folder != second.folder
+
+
+def test_mp3_of_an_unusual_sample_rate_keeps_the_tempo(source, tmp_path):
+    odd = drum_loop(sr=30000).write(tmp_path / "odd.wav")
+    odd = session.load_source(odd)
+    made = session.make_set(odd, settings(), "mp3", tmp_path / "work")
+    entry = made.summary["variations"][0]
+    assert Audio.read(made.folder / entry["files"]["mix"]).sample_rate == 44100
+    assert made.summary["analysis"]["tempo_estimate"] == round(odd.analysis.tempo, 2)
+
+
+@pytest.mark.parametrize("fmt", Audio.FORMATS)
+def test_saved_favourite_has_every_layer_and_the_credit(source, tmp_path, fmt):
+    made = session.make_set(source, settings(variations=2), fmt, tmp_path / "work")
+    entry = made.summary["variations"][1]
+    folder = session.save_favourite(Favourite(made, entry), tmp_path / "keep")
+    assert set(entry["files"]) == {"mix", *LAYERS}
+    expected = {*entry["files"].values(), "loops.json", "index.html"}
+    assert {p.name for p in folder.iterdir()} == expected
+    for name in entry["files"].values():
+        assert (folder / name).read_bytes() == (made.folder / name).read_bytes()
+        tags = Audio.read(folder / name).metadata
+        assert tags["comment"] == CREDIT
+        assert tags["artist"] == "someone"
+    saved = json.loads((folder / "loops.json").read_text(encoding="utf-8"))
+    assert saved["variations"] == [entry]
+
+
+def test_saving_never_overwrites(loops, tmp_path):
+    favourite = Favourite(loops, loops.summary["variations"][0])
+    first = session.save_favourite(favourite, tmp_path)
+    mix = first / favourite.entry["files"]["mix"]
+    mix.write_bytes(b"changed by the person")
+    second = session.save_favourite(favourite, tmp_path)
+    assert second != first
+    assert mix.read_bytes() == b"changed by the person"
+
+
+def test_failed_save_leaves_no_half_folder(loops, tmp_path):
+    entry = loops.summary["variations"][0]
+    broken = replace(loops, folder=tmp_path / "gone")
+    with pytest.raises(OSError):
+        session.save_favourite(Favourite(broken, entry), tmp_path / "keep")
+    assert list((tmp_path / "keep").iterdir()) == []
+
+
+def test_a_save_that_stops_halfway_does_not_save_twice(loops, tmp_path):
+    entry = loops.summary["variations"][0]
+    broken = replace(loops, folder=tmp_path / "gone")
+    marks = {
+        "good": Favourite(loops, entry),
+        "broken": Favourite(broken, entry),
+        "not ticked": Favourite(loops, entry),
+    }
+    saved, left, problem = session.save_favourites(marks, ["good", "broken"], tmp_path / "keep")
+    assert [p for p in (tmp_path / "keep").iterdir()] == saved
+    assert len(saved) == 1
+    assert list(left) == ["broken", "not ticked"]
+    assert problem.startswith("broken could not be saved")
+    assert len(marks) == 3  # the caller's own list is unchanged
+
+
+def test_favourites_folder(tmp_path):
+    assert session.favourites_folder(" ") == session.DEFAULT_FAVOURITES
+    assert session.favourites_folder(str(tmp_path)) == tmp_path
+    file = tmp_path / "file"
+    file.write_text("x")
+    with pytest.raises(ValueError, match="not a folder"):
+        session.favourites_folder(str(file))
+
+
+def test_description_and_drawing(source):
+    text = session.describe(source, 90, None)
+    assert CREDIT in text and "set by hand to 90 BPM" in text
+    assert "techno at 135 BPM" not in text  # 90 doubles to 180, or stays: never 135
+    waveform, rows = session.draw_source(source.analysis).axes
+    drawn = sum(len(c.get_segments()) for c in rows.collections)
+    assert drawn == len(source.analysis.hits)
+
+
+def test_card_shows_the_exact_tempo_and_repeating_players(loops):
+    entry = loops.summary["variations"][0]
+    text = gui.card(loops, entry)
+    assert f"{entry['tempo_exact']:.4f} BPM" in text
+    assert text.count("<audio controls loop") == 4
+
+
+def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
+    page = gui.build_page(loops.folder.parent)
+    assert page.analytics_enabled is False
+    _, address, public = page.launch(
+        **gui.LAUNCH, prevent_thread_lock=True, quiet=True,
+        allowed_paths=[str(loops.folder.parent)],
+    )
+    try:
+        assert address.startswith("http://127.0.0.1:")
+        assert public is None
+        assert page.server_name == "127.0.0.1"
+        mix = loops.folder / loops.summary["variations"][0]["files"]["mix"]
+        files = f"{address}gradio_api/file="
+        assert httpx.get(address).status_code == 200
+        # Gradio's list of earlier uses must be off.
+        assert page.run_history is False
+        assert httpx.get(files + mix.as_posix()).content == mix.read_bytes()
+        assert httpx.get(files + drum_file.as_posix()).status_code == 403
+    finally:
+        page.close()
+
+
+def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path):
+    page = gui.build_page(tmp_path)
+    open_typed = next(f.fn for f in page.fns.values() if f.name == "open_typed")
+    *_, opened = open_typed(str(drum_file), 0)
+    assert opened[0].name == drum_file.name
+    steps = list(open_typed(str(tmp_path / "missing.wav"), 0))
+    assert all(step[0] is None for step in steps)
+    assert "could not be opened" in steps[-1][2]
+    assert "no file" in steps[-1][2]
+
+
+def test_favourite_steps_wait_for_each_other(tmp_path):
+    page = gui.build_page(tmp_path)
+    queues = {f.name: (f.concurrency_id, f.concurrency_limit) for f in page.fns.values()}
+    assert queues["save"] == queues["tick"] == ("favourites", 1)
+    assert queues["open_source"] == queues["open_typed"] == ("source", 1)
+    ticks = next(b for b in page.blocks.values() if isinstance(b, gui.gr.CheckboxGroup))
+    assert ticks.interactive is True  # otherwise nothing can be unticked

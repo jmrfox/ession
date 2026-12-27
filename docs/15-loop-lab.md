@@ -1,6 +1,6 @@
 # 15. The loop lab
 
-Previous: [Harsh but organized](14-harsh-but-organized.md) · [Index](README.md)
+Previous: [Harsh but organized](14-harsh-but-organized.md) · [Index](README.md) · Next: [The loop lab page](16-loop-lab-page.md)
 
 ## The idea
 
