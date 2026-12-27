@@ -37,6 +37,9 @@ LAUNCH = {
     "share": False,
     "enable_monitoring": False,
     "mcp_server": False,
+    # Gradio would otherwise keep a list of every use in the browser, on a
+    # page that offers to send it to Hugging Face.
+    "run_history": False,
     "ssr_mode": False,
     "pwa": False,
     "footer_links": [],
