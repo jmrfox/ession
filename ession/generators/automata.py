@@ -154,8 +154,10 @@ class CellularAutomaton:
             S.T, fs=sample_rate, nperseg=self.width,
             noverlap=self.width - hop_length,
         )
-        if np.max(np.abs(samples)) > 0:
-            samples = samples / np.max(np.abs(samples))
+        # A single row with an even width gives no samples at all.
+        peak = np.max(np.abs(samples)) if samples.size else 0.0
+        if peak > 0:
+            samples = samples / peak
         return Audio.from_array(samples, sample_rate)
 
     def to_note_triggers(

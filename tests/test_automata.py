@@ -101,6 +101,12 @@ def test_to_spectral_default_is_continuous(width):
     assert np.abs(pieces).max(axis=1).min() > 0.1
 
 
+@pytest.mark.parametrize("width", [64, 257])
+def test_to_spectral_of_a_single_row_does_not_fail(width):
+    # The length is (rows - 1) * hop, plus one sample for an odd width.
+    assert len(CellularAutomaton(width=width, seed=1).to_spectral(1)) == width % 2
+
+
 def test_to_spectral_refuses_hops_that_leave_gaps():
     ca = CellularAutomaton(width=64, seed=1)
     assert len(ca.to_spectral(10, hop_length=32)) > 0
