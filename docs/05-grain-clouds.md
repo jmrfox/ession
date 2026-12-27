@@ -8,7 +8,7 @@ Cut a recording into very short pieces, called **grains**, each lasting from abo
 
 ## Why a musician would use it
 
-Granular synthesis separates things that are normally tied together. You can stay on one moment of a recording for a minute, or turn a drum hit into a drone. The result keeps the character of the source, because every grain is a real piece of it. This makes it a good tool for building background layers from the same material as your loop.
+Granular synthesis separates things that are normally tied together. You can stay on one moment of a recording for a minute, or turn a drum hit into a drone (a long held tone). The result keeps the character of the source, because every grain is a real piece of it. This makes it a good tool for building background layers from the same material as your loop.
 
 ![Left: the grain window for three fade settings. Right: a wide and a narrow choice of source positions](figures/grain_cloud.png)
 
@@ -43,9 +43,13 @@ If the grains are unrelated to each other, their powers add. The mean square of 
 
 ### Regular timing can make a pitch
 
-Suppose that timing is regular and every grain is identical (fixed position, pitch, length and amplitude, and placed in the same spot). The output then repeats exactly every $1/D$ seconds. A signal that repeats $D$ times per second contains only the frequencies $D, 2D, 3D, \dots$ Above roughly 20 grains per second you hear this as a tone with pitch $D$, whatever the pitch of the source was. The source and the window decide only how strong each harmonic is. I measured this with a 300 Hz source and $D = 80$: the output had lines at 80, 160, 240 Hz and so on, and none at 300 Hz.
+Suppose that timing is regular and every grain is identical (fixed position, pitch, length and amplitude, and placed in the same spot). The output then repeats exactly every $1/D$ seconds. A signal that repeats $D$ times per second contains only the frequencies $D, 2D, 3D, \dots$ The source and the window decide how strong each of these harmonics is, and the length of the grain decides how many of them are strong.
 
-So `density=note_to_freq("E2")` with regular timing plays a low E made from your sample. Here $1/D$ is not rounded, but each grain start is rounded to the nearest sample, which adds a very small roughness.
+A short grain spreads the energy of the source over a wide range of frequencies, so many harmonics are strong. Above roughly 20 grains per second you then hear a tone with pitch $D$, whatever the pitch of the source was. **Limitation:** this works only if the grains are short, at most about $1/D$ seconds. A long grain keeps its energy close to the frequencies of the source, so only the multiples of $D$ nearest to them are strong, and you mostly hear the source.
+
+I measured this with a 300 Hz source and $D = 80$, for which $1/D$ is 12.5 milliseconds. With 5-millisecond grains, the lines at 80, 160, 240, 320 and 400 Hz were all within about 7 dB of each other. With the default 50-millisecond grains, only the line at 320 Hz was strong, and the line at 80 Hz was about 100 dB weaker. In both cases, the level at 300 Hz was about 40 dB below the strongest line.
+
+So `density=note_to_freq("E2")` with regular timing, `grain_length=5` and fixed values for the other settings plays a low E made from your recording. Here $1/D$ is not rounded, but each grain start is rounded to the nearest sample. This adds a small roughness, and it is the reason why the level at 300 Hz in the test was not zero.
 
 ### Placement between the speakers
 
@@ -56,7 +60,7 @@ Let the pan setting be $q$, from $-1$ (left) to $+1$ (right), and let $\theta = 
 Each of `grain_length` (milliseconds), `pitch` (semitones), `position` (0 to 1), `pan` and `amplitude` is either one number or a range `(low, high)`. For a range, each grain draws its own value, with every value equally likely. `density` and `fade` are always single numbers.
 
 - `schedule(duration)` makes the list of grains without any sound. `render_grains(grains, duration)` turns a list into sound. `render(duration)` does both. You can change the list in between, which is the best way to bring order into a cloud.
-- The same `seed`, settings and source always give the same cloud. Each call to `schedule` starts again from the seed. Changing one setting from a number to a range does not disturb the random choices of the others.
+- The `seed` is a number that fixes all the random choices. The same `seed`, settings and source always give the same cloud. Each call to `schedule` starts again from the seed. Changing one setting from a number to a range does not disturb the random choices of the others.
 - **Limitation:** a stereo source is first averaged to mono.
 - **Limitation:** `position` is where the grain starts. If the grain would run past the end of the source, it starts earlier instead. With a short source, many grains can end up at the same place.
 - **Limitation:** the source must be long enough for the longest grain at the highest pitch in the ranges, or you get an error.
@@ -117,7 +121,7 @@ A cloud with every setting at a wide range is close to noise, and different sour
 
 - **A narrow position range** keeps the cloud recognisable. The right side of the figure compares a narrow and a wide range.
 - **Pitches from a short list**, such as octaves and fifths (0, 12, 7, $-12$), sound like a chord. A continuous range such as `(-5, 5)` sounds like a smear.
-- **Regular timing at a musical rate.** Use $D$ equal to a note's frequency for a grinding tone, or $D = 4 T / 60$ (one grain per sixteenth note at tempo $T$) for a rhythm.
+- **Regular timing at a musical rate.** Use $D$ equal to a note's frequency, with grains no longer than about $1/D$ seconds, for a grinding tone, or $D = 4 T / 60$ (one grain per sixteenth note at tempo $T$) for a rhythm.
 - **For industrial grit**, use short grains (3 to 10 milliseconds), a low `fade` such as 0.1, and regular timing. The roughness then comes from the grain edges at a steady rate, so it has a pitch.
 
 ## References
