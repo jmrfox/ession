@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import soundfile as sf
 
 from ession import Audio
 
@@ -152,3 +153,52 @@ def test_plot_returns_figure_with_one_line_per_channel():
     assert out is fig
     assert len(ax.lines) == 2
     plt.close(fig)
+
+
+# ── Formats and channels ────────────────────────────────────────
+
+
+@pytest.mark.parametrize("ext", ["wav", "flac", "mp3"])
+def test_write_and_read_each_format(tmp_path, ext):
+    t = np.arange(SR) / SR
+    a = Audio(0.5 * np.sin(2 * np.pi * 440 * t), SR, 24)
+    path = a.write(tmp_path / f"x.{ext}")
+    b = Audio.read(path)
+    assert b.sample_rate == SR
+    if ext == "mp3":
+        # MP3 loses detail and may pad the edges, so only check roughly.
+        assert abs(len(b) - len(a)) < 0.2 * SR
+    else:
+        assert len(b) == len(a)
+        np.testing.assert_allclose(b.data, a.data, atol=1e-5)
+
+
+def test_format_argument_overrides_extension(tmp_path):
+    path = ramp().write(tmp_path / "x.data", format="flac")
+    assert sf.info(str(path)).format == "FLAC"
+
+
+def test_32_bit_flac_is_written_as_24_bit(tmp_path):
+    path = Audio(np.zeros(100), SR, 32).write(tmp_path / "x.flac")
+    assert sf.info(str(path)).subtype == "PCM_24"
+
+
+def test_unknown_format_is_rejected(tmp_path):
+    with pytest.raises(ValueError, match="format"):
+        ramp().write(tmp_path / "x.ogg")
+
+
+def test_to_mono_and_to_stereo():
+    stereo = Audio(np.column_stack([np.ones(5), np.zeros(5)]), SR)
+    assert stereo.to_mono().data[:, 0].tolist() == [0.5] * 5
+    mono = Audio(np.arange(5.0), SR)
+    assert mono.to_stereo().data.tolist() == [[i, i] for i in range(5)]
+
+
+@pytest.mark.parametrize("ext", ["wav", "flac", "mp3"])
+def test_tags_round_trip(tmp_path, ext):
+    a = Audio(np.zeros(SR), SR)
+    a.metadata = {"title": "T", "artist": "A", "comment": "C -- https://example.org/1"}
+    b = Audio.read(a.write(tmp_path / f"x.{ext}"))
+    assert b.metadata == a.metadata
+    assert b.to_stereo().metadata == a.metadata
