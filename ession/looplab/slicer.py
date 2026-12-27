@@ -274,13 +274,16 @@ def render(
     """Make variation ``index`` (counted from 0).
 
     ``rhythm`` is the piece set whose cut points give the rhythm. It is
-    ``sounds`` unless another one is given.
+    ``sounds`` unless another one is given. An automatic tempo and length
+    follow the recording that gives the rhythm. The two recordings may
+    have different sample rates; the loop has that of ``sounds``.
     """
     settings.validate()
     s = variation_settings(settings, index)
     material, t = sounds.material, s.treat
     sr = material.sample_rate
-    tempo, bars = loop_tempo(material, s), loop_bars(material, s)
+    leader = (rhythm or sounds).material
+    tempo, bars = loop_tempo(leader, s), loop_bars(leader, s)
     grid = Grid(step_samples(tempo, sr), bars)
     # Comparing the amount of change keeps the random numbers equal, so
     # that the amount is the only difference.
@@ -289,15 +292,18 @@ def render(
     events = arrange(rhythm or sounds, sounds, s.order, grid, excluded, s.seed, draws)
 
     key = None
-    if t.move_chance > 0:
+    if t.move_chance > 0 or t.chance.get("ring"):
+        # Ringing uses the pitch of the piece. Without this line it would
+        # depend on whether the pitches were measured earlier.
         sounds.measure_pitches()
+    if t.move_chance > 0:
         key = key_of(sounds, t)
     levels = [sounds.pieces[i].level_db for i in usable(sounds, excluded)]
     edge = int(EDGE_SECONDS * sr)
     count = max((e.voice for e in events), default=0) + 1
     voices = [np.zeros((grid.length, 2)) for _ in range(count)]
     cache: dict[tuple, tuple[np.ndarray, int]] = {}
-    treated = 0
+    treated = notes_moved = 0
     for number, event in enumerate(events):
         piece = sounds.pieces[event.piece]
         slot = max(8, int(round(event.length)))
@@ -311,6 +317,7 @@ def render(
         if key and piece.pitch is not None and u < t.move_chance:
             options = [d for d in range(-t.move_range, t.move_range + 1) if d] or [0]
             move = move_in_key(piece.pitch, options[int(v * len(options))], *key)
+        notes_moved += move != 0
         # The slot length only matters to some choices.
         length = 0 if t.fit == "whole" and "stutter" not in chosen else slot
         name = (event.piece, length, round(move, 6), tuple(chosen.items()))
@@ -337,6 +344,8 @@ def render(
         f"{len(events)} events from {len(used)} of {len(sounds)} pieces; "
     )
     text += f"{treated} events with effects" if treated else "no effects"
+    if notes_moved:
+        text += f", {notes_moved} notes moved within the key"
     if t.transpose:
         text += f", all pieces moved by {t.transpose:g} semitones"
     return SliceVariation(

@@ -59,6 +59,9 @@ EFFECTS = {
 }
 """The effects, in the order in which they are applied."""
 
+RESHAPING = {"distortion", "crush", "ring", "filter", "echo", "reverb"}
+"""Effects that change the shape or the length of the sound."""
+
 FITS = {
     "whole": "Play the whole piece, also over the next one",
     "cut": "Stop when the next piece starts",
@@ -66,6 +69,10 @@ FITS = {
     "speed": "Play it faster or slower to fit (changes the pitch)",
     "fill": "Repeat it until the next piece starts",
 }
+
+
+MAX_SEMITONES = 72
+"""The largest change of pitch that pedalboard can make."""
 
 
 @dataclass
@@ -238,6 +245,8 @@ def treat(
     if "stretch" in chosen:
         reach, u = chosen["stretch"]
         times = 1.0 + u * (reach - 1.0)
+    while abs(semitones) > MAX_SEMITONES:  # by octaves, so that the note stays the same
+        semitones -= 12 * np.sign(semitones)
     if semitones and settings.pitch_method == "tape":
         x = resize(x, round(len(x) * 2.0 ** (-semitones / 12)))
         semitones = 0.0
@@ -272,14 +281,17 @@ def treat(
         amount, u = chosen["ring"]
         hz = ring_hz or 60.0 * 10.0**u
         comb = pb.Delay(delay_seconds=1 / hz, feedback=0.9 * amount, mix=0.5 * amount)
-        x = _same_level(_without_silence(_run([comb], _with_tail(x, sr, 1.0), sr)), x)
+        y = _without_silence(_run([comb], _with_tail(x, sr, 1.0), sr))
+        # Compared without the tail, which would make the piece seem quiet.
+        x = y * (rms(x) / (rms(y[: len(x)]) or 1.0))
     if "filter" in chosen:
         amount, u = chosen["filter"]
         if u < 0.5:
             plugin = pb.LowpassFilter(cutoff_frequency_hz=min(sr * 0.45, 16000 * 2 ** (-7 * amount)))
         else:
             plugin = pb.HighpassFilter(cutoff_frequency_hz=40 * 2 ** (7 * amount))
-        x = _run([plugin, plugin.__class__(plugin.cutoff_frequency_hz)], x, sr)
+        plugins = [plugin, plugin.__class__(plugin.cutoff_frequency_hz)]
+        x = _without_silence(_run(plugins, _with_tail(x, sr, 0.05), sr))
     if "echo" in chosen:
         amount, u = chosen["echo"]
         delay = (3 if u < 0.5 else 2) * step / sr
@@ -290,7 +302,10 @@ def treat(
         plugin = pb.Reverb(
             room_size=0.3 + 0.6 * amount, wet_level=0.7 * amount, dry_level=1 - 0.5 * amount
         )
-        x = _without_silence(_run([plugin], _with_tail(x, sr, 1.0 + 4.0 * amount), sr))
+        # The plugin doubles the level, which 0.5 undoes.
+        x = 0.5 * _without_silence(_run([plugin], _with_tail(x, sr, 1.0 + 4.0 * amount), sr))
+    if chosen.keys() & RESHAPING:
+        x = faded(x, edge)  # these effects can undo the fades, which would click
     if "pan" in chosen:
         reach, u = chosen["pan"]
         angle = (1 + reach * (2 * u - 1)) * np.pi / 4
