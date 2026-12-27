@@ -116,14 +116,15 @@ def pseudo_hits(analysis: SourceAnalysis, count: int = 8) -> list[np.ndarray]:
     """
     sr = analysis.sample_rate
     data = analysis.audio.data
-    mono = data.mean(axis=1)
     win = int(0.05 * sr)
-    n_win = max(1, len(mono) // win)
-    energy = np.array([np.mean(mono[i * win : (i + 1) * win] ** 2) for i in range(n_win)])
+    n_win = max(1, len(data) // win)
+    energy = np.array([np.mean(data[i * win : (i + 1) * win] ** 2) for i in range(n_win)])
     order = np.argsort(-energy)
     chosen: list[int] = []
     min_gap = int(0.5 * sr / win)
     for i in order:
+        if energy[i] < 1e-3 * energy[order[0]]:
+            break  # 30 dB below the loudest window: nearly silent
         if all(abs(int(i) - c) >= min_gap for c in chosen):
             chosen.append(int(i))
         if len(chosen) == count:
@@ -253,14 +254,20 @@ def build_kit(
 
 
 def choose_segment(
-    analysis: SourceAnalysis, seconds: float, rng: np.random.Generator
-) -> tuple[int, int]:
+    analysis: SourceAnalysis, seconds: float, pick: int
+) -> tuple[int, int, int]:
     """Choose where texture is taken from: one of the four loudest places.
+
+    ``pick`` (0, 1, 2, ...) goes through the places in order of loudness.
+    The places are at least half a segment apart, so that they differ,
+    and none is more than 12 dB quieter than the loudest, so that a
+    silent stretch of the source is never used.
 
     Candidate starts are the estimated beats when there is a tempo, and
     otherwise points every quarter of ``seconds``. Returns ``(start,
-    length)`` in samples; the length is shortened if the source is too
-    short.
+    length, repeat)``: the first two in samples (the length is shortened
+    if the source is too short), and how often ``pick`` has already gone
+    through all the places.
     """
     sr = analysis.sample_rate
     total = len(analysis.audio)
@@ -272,11 +279,15 @@ def choose_segment(
         starts = list(range(0, total - length + 1, step))
     if not starts:
         starts = [0]
-    mono = analysis.audio.data.mean(axis=1)
-    loudness = [float(np.mean(mono[s : s + length] ** 2)) for s in starts]
-    best = np.argsort(loudness)[::-1][:4]
-    start = starts[int(best[rng.integers(len(best))])]
-    return start, length
+    power = np.mean(analysis.audio.data**2, axis=1)
+    loudness = np.array([float(np.mean(power[s : s + length])) for s in starts])
+    places: list[int] = []
+    for i in np.argsort(-loudness, kind="stable"):
+        if len(places) == 4 or loudness[i] < loudness.max() * 10**-1.2:
+            break
+        if all(abs(starts[i] - p) >= length / 2 for p in places):
+            places.append(starts[i])
+    return places[pick % len(places)], length, pick // len(places)
 
 
 def stretch(x: np.ndarray, target: int) -> np.ndarray:

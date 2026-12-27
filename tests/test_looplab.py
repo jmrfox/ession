@@ -197,11 +197,12 @@ def test_same_seed_same_result_other_seed_differs(drums):
     assert not np.array_equal(a.mix, c.mix)
 
 
-def test_without_drift_every_bar_of_drums_is_the_same(drums):
+@pytest.mark.parametrize("destruction", [0.0, 0.3, 1.0])
+def test_without_drift_every_bar_of_drums_is_the_same(drums, destruction):
     # 133 BPM does not divide 22050 Hz evenly, so rounding is tested.
     settings = LoopSettings(
         styles=("breakbeat",), variations=1, bars=4, tempo=133.0,
-        destruction=0.0, drift=0.0, density=0.7, seed=4,
+        destruction=destruction, drift=0.0, density=0.7, seed=4,
     )
     (var,) = make_loops(drums, settings)
     bars = var.layers["perc"].reshape(4, -1, 2)
@@ -398,3 +399,96 @@ def test_bar_by_bar_effects_keep_the_exact_length():
     amounts = np.linspace(0.2, 1.0, 16)
     out = Destruction(amounts, SR, 110.0)(loop, starts)
     assert out.shape == loop.shape
+
+
+# ── Findings of the review ──────────────────────────────────────
+
+
+def test_techno_low_layer_does_not_click_at_the_kicks(drums):
+    settings = LoopSettings(styles=("techno",), variations=3, bars=1, destruction=0.3)
+    for var in make_loops(drums, settings):
+        low = var.layers["low"]
+        beat = 4 * step_samples(var.tempo, SR)
+        for b in range(4):  # beat 0 is the seam of the loop
+            assert np.max(np.abs(low[b * beat] - low[b * beat - 1])) < 0.01
+
+
+def test_full_destruction_keeps_the_rhythm(drums):
+    from ession.looplab.effects import envelope
+
+    settings = LoopSettings(
+        styles=("breakbeat",), variations=1, bars=2, density=0.5, destruction=1.0
+    )
+    (var,) = make_loops(drums, settings)
+    level = 20 * np.log10(envelope(var.layers["perc"], SR, 0.02) + 1e-9)
+    assert np.percentile(level, 95) - np.percentile(level, 10) > 15
+
+
+def test_variations_do_not_share_layers(drums):
+    # The source is short, so there are few places to take texture from.
+    settings = LoopSettings(variations=4, bars=2, destruction=0.0)
+    loops = make_loops(drums, settings)
+    for style, names in (("breakbeat", ["texture"]), ("techno", ["low", "texture"])):
+        for name in names:
+            layers = [v.layers[name].mean(axis=1) for v in loops if v.style == style]
+            close = np.corrcoef(layers) > 0.999
+            assert not close[~np.eye(4, dtype=bool)].any()
+
+
+def test_silent_parts_of_the_source_are_not_used():
+    src = drum_loop(bars=1)
+    long = Audio(np.concatenate([src.data, np.zeros((SR * 10, 2))]), SR)
+    once = np.zeros((SR * 4, 2))
+    once[: SR // 5] = src.data[: SR // 5]
+    for audio in (long, Audio(once, SR)):
+        for var in make_loops(analyze(audio), LoopSettings(variations=3, bars=2)):
+            for name in LAYERS:
+                assert np.max(np.abs(var.layers[name])) > 0.01, (var.style, name)
+
+
+@pytest.mark.parametrize(
+    "data, message",
+    [
+        (np.zeros((0, 2)), "seconds are needed"),
+        (np.array([0.5]), "seconds are needed"),
+        (np.zeros((SR, 2)), "silent"),
+        (np.full((SR, 2), np.nan), "damaged"),
+    ],
+)
+def test_unusable_sources_are_refused(data, message):
+    with pytest.raises(ValueError, match=message):
+        analyze(Audio(data, SR))
+
+
+def test_low_sample_rate_is_converted():
+    analysis = analyze(drum_loop(sr=8000))
+    assert analysis.sample_rate == 44100
+    (var,) = make_loops(analysis, LoopSettings(**{**SMALL, "styles": ("techno",)}))
+    assert np.all(np.isfinite(var.mix))
+
+
+def test_command_line_explains_unusable_files(tmp_path):
+    out = ["--out", str(tmp_path / "o")]
+    assert main([str(tmp_path / "missing.wav"), *out]) == 2
+    (tmp_path / "text.wav").write_text("not sound")
+    sf.write(tmp_path / "silent.wav", np.zeros((SR, 2)), SR)
+    sf.write(tmp_path / "six.wav", np.ones((SR, 6)) * 0.1, SR)
+    for name in ("text.wav", "silent.wav", "six.wav"):
+        assert main([str(tmp_path / name), *out]) == 2
+    assert not (tmp_path / "o").exists()
+
+
+def test_mp3_output_from_a_high_sample_rate(tmp_path):
+    src = drum_loop(sr=96000).write(tmp_path / "high.wav")
+    out = tmp_path / "o"
+    args = ["--format", "mp3", "--variations", "1", "--bars", "1", "--style", "techno"]
+    assert main([str(src), "--out", str(out), *args]) == 0
+    assert all(sf.info(f).samplerate == 48000 for f in out.glob("*.mp3"))
+
+
+def test_noise_is_reported():
+    rng = np.random.default_rng(0)
+    analysis = analyze(Audio(rng.normal(0, 0.2, (SR * 3, 2)), SR))
+    assert any("mostly noise" in note for note in analysis.notes)
+    (var,) = make_loops(analysis, LoopSettings(**{**SMALL, "styles": ("techno",), "destruction": 0.0}))
+    assert var.warnings

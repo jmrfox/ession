@@ -19,13 +19,12 @@ from __future__ import annotations
 import warnings
 from dataclasses import dataclass, field
 
-import librosa
 import numpy as np
 import pedalboard as pb
 
 from ession.audio import Audio
 from ession.generators.euclidean import bjorklund
-from ession.looplab.analysis import SourceAnalysis
+from ession.looplab.analysis import SourceAnalysis, spectral_flatness
 from ession.looplab.effects import Destruction, db_to_gain, place, process_loop, rms
 from ession.looplab.patterns import STEPS, PatternPlan, plan_pattern, template_names
 from ession.looplab.sounds import (
@@ -58,12 +57,27 @@ decibels relative to the loudest possible sample (dBFS)."""
 PEAK = 10 ** (-1 / 20)
 """The loudest sample allowed in any file: -1 dBFS, about 0.891."""
 
-FLATNESS_WARNING = 0.3
-"""Mean spectral flatness above which a variation is reported as noise.
+FLATNESS_WARNING = 0.25
+"""Mean spectral flatness of the percussion and texture together above
+which a variation is reported as noise. The low layer is left out,
+because its clear tone would hide noise in the other two.
 
 *Spectral flatness* compares a sound's spectrum to a flat one: it is
 near 0 for a clear tone and about 0.56 for white noise (measured with
-librosa's default settings). Above 0.3 the mix is mostly shapeless noise."""
+librosa's default settings). Loops from drums, drones and machines
+measured up to 0.22, and loops from white noise 0.49 (techno) and 0.28
+(breakbeat) at destruction 0. The more destruction, the lower noise
+measures (under 0.1 at 1), so this check then misses it; the analysis
+therefore also reports a source that is itself noise."""
+
+RUMBLES = ("swell", "rolling", "offbeat", "gallop")
+"""Shapes of the techno rumble. ``swell`` rises between kicks,
+``rolling`` pulses on the three sixteenth notes after each kick,
+``offbeat`` sounds only halfway between kicks, and ``gallop`` pulses on
+the last two sixteenth notes before the next kick. The variations take turns,
+so that their low layers differ although every techno kick is steady."""
+
+RUMBLE_STEPS = {"rolling": (1, 2, 3), "offbeat": (2,), "gallop": (2, 3)}
 
 PAN = {"hat": 0.25, "open": -0.2, "perc": -0.35}
 """Left-right placement of some roles, from -1 (left) to +1 (right)."""
@@ -208,8 +222,11 @@ def _pan(sound: np.ndarray, pan: float) -> np.ndarray:
     return sound * np.array([np.cos(angle), np.sin(angle)]) * np.sqrt(2)
 
 
-def _duck(kick_positions: list[int], length: int, beat: float) -> np.ndarray:
+def _duck(kick_positions: list[int], length: int, beat: float, sr: int) -> np.ndarray:
     """A volume curve that dips at every kick and recovers over 3/4 beat.
+
+    The dip starts 5 ms before the kick: going from full to zero volume
+    in a single sample would click.
 
     This imitates *sidechain compression*, where the kick pushes other
     sounds down so that it stands out. The curve wraps around the loop.
@@ -220,7 +237,10 @@ def _duck(kick_positions: list[int], length: int, beat: float) -> np.ndarray:
     idx = np.arange(length)
     last = np.searchsorted(kicks, idx, side="right") - 1
     since = np.where(last >= 0, idx - kicks[last], idx + length - kicks[-1])
-    return np.clip(since / (0.75 * beat), 0.0, 1.0) ** 2
+    upcoming = np.searchsorted(kicks, idx, side="left")
+    until = np.append(kicks, kicks[0] + length)[upcoming] - idx
+    recover = np.clip(since / (0.75 * beat), 0.0, 1.0) ** 2
+    return recover * np.clip(until / (0.005 * sr), 0.0, 1.0)
 
 
 class _Grid:
@@ -254,9 +274,22 @@ def _render_hits(plan: PatternPlan, kit: Kit, grid: _Grid, roles: tuple[str, ...
     return track
 
 
+def _rumble_gate(kind: str, grid: _Grid) -> np.ndarray:
+    """The volume curve of one of the :data:`RUMBLES`, over the whole loop."""
+    if kind == "swell":
+        return np.ones(grid.length)
+    t = np.arange(grid.step) / grid.step
+    # Rises and falls over the first and last tenth of a step.
+    pulse = np.clip(np.minimum(t, 1 - t) * 10, 0.0, 1.0) * (1 - 0.5 * t)
+    beat = np.zeros(grid.beat)
+    for step in RUMBLE_STEPS[kind]:
+        beat[step * grid.step : (step + 1) * grid.step] = pulse
+    return np.tile(beat, grid.length // grid.beat)
+
+
 def _low_layer(
     style: str, plan: PatternPlan, kit: Kit, analysis: SourceAnalysis,
-    grid: _Grid, amounts: np.ndarray, kick_pos: list[int],
+    grid: _Grid, amounts: np.ndarray, kick_pos: list[int], rumble_kind: str,
 ) -> np.ndarray:
     sr = grid.sr
     kicks = _render_hits(plan, kit, grid, ("kick",))
@@ -281,7 +314,7 @@ def _low_layer(
                 pb.HighpassFilter(cutoff_frequency_hz=28.0),
             ]),
         )
-        rumble *= _duck(kick_pos, grid.length, grid.beat)[:, None]
+        rumble *= (_duck(kick_pos, grid.length, grid.beat, sr) * _rumble_gate(rumble_kind, grid))[:, None]
         # The rumble peaks at half the kick's peak, so the kick stays on top.
         if np.max(np.abs(rumble)) > 0:
             rumble *= 0.5 * np.max(np.abs(kicks)) / np.max(np.abs(rumble))
@@ -297,6 +330,7 @@ def kick_root_hz(analysis: SourceAnalysis) -> float:
 def _texture_layer(
     style: str, analysis: SourceAnalysis, grid: _Grid, source_tempo: float | None,
     amounts: np.ndarray, drift: np.ndarray, kick_pos: list[int], rng: np.random.Generator,
+    pick: int,
 ) -> tuple[np.ndarray, str]:
     sr = grid.sr
     # Seconds per bar in the source. With a source tempo, that tempo is
@@ -312,14 +346,19 @@ def _texture_layer(
     while n > 1 and n * src_bar > analysis.audio.duration:
         n //= 2
     fade = 0.03
-    start, length = choose_segment(analysis, n * src_bar * (1 + fade), rng)
+    start, length, repeat = choose_segment(analysis, n * src_bar * (1 + fade), pick)
     piece = analysis.audio.data[start : start + length]
     unit = int(round(grid.length * n / grid.bars))
     piece = stretch(piece, int(unit * (1 + fade)))
     piece = make_circular(piece, unit, sr)
+    # A short source has few different places. When they run out, the
+    # same piece starts at another bar, then half a bar or a beat later.
+    beats = 4 * (repeat % n) + (0, 2, 1, 3)[repeat // n % 4]
+    piece = np.roll(piece, -beats * grid.beat, axis=0)
     texture = np.tile(piece, (grid.bars // n + 1, 1))[: grid.length]
     note = f"texture from {start / sr:.2f} s of the source ({n} bar{'s' if n > 1 else ''}"
-    note += ", repeated)" if n < grid.bars else ")"
+    note += ", repeated" if n < grid.bars else ""
+    note += f", starting {beats} beats in)" if beats else ")"
 
     if style == "techno":
         pulses = int(rng.choice((5, 7, 9, 11)))
@@ -340,7 +379,7 @@ def _texture_layer(
                 pb.Delay(delay_seconds=3 * grid.step / sr, feedback=0.35, mix=0.3),
             ]),
         )
-        texture *= (0.3 + 0.7 * _duck(kick_pos, grid.length, grid.beat))[:, None]
+        texture *= (0.3 + 0.7 * _duck(kick_pos, grid.length, grid.beat, sr))[:, None]
         note += f", gated on {pulses} of 16 steps"
         scale = 1.0
     else:
@@ -359,14 +398,6 @@ def _texture_layer(
         scale = 0.6
     destroy = Destruction(amounts, sr, kick_root_hz(analysis) * 8, scale=scale)
     return destroy(texture, grid.bar_starts), note
-
-
-def spectral_flatness(x: np.ndarray, sr: int) -> float:
-    """Mean spectral flatness of a sound (see :data:`FLATNESS_WARNING`)."""
-    mono = x.mean(axis=1) if x.ndim == 2 else x
-    if not np.any(mono):
-        return 0.0
-    return float(librosa.feature.spectral_flatness(y=mono.astype(np.float32)).mean())
 
 
 def render_variation(
@@ -394,11 +425,16 @@ def render_variation(
     amounts = settings.destruction + plan.drift_curve * (1 - settings.destruction) * 0.6
     kick_pos = [grid.position(e.step, e.offset) for e in plan.events if e.role == "kick"]
 
-    low = _low_layer(style, plan, kit, analysis, grid, amounts, kick_pos)
+    # Each further round starts one rumble later, so that a drum template
+    # that comes back meets a different rumble.
+    turn = (index - 1) + (index - 1) // len(RUMBLES)
+    rumble_kind = RUMBLES[turn % len(RUMBLES)]
+    low = _low_layer(style, plan, kit, analysis, grid, amounts, kick_pos, rumble_kind)
     perc = _render_hits(plan, kit, grid, ("snare", "ghost", "hat", "open", "perc"))
     perc = Destruction(amounts, sr, kick_root_hz(analysis) * 4)(perc, grid.bar_starts)
     texture, texture_note = _texture_layer(
         style, analysis, grid, analysis.tempo, amounts, plan.drift_curve, kick_pos, texture_rng,
+        pick=index - 1,
     )
 
     layers = {"low": low, "perc": perc, "texture": texture}
@@ -416,11 +452,12 @@ def render_variation(
         mix = mix * gain
         layers = {k: v * gain for k, v in layers.items()}
 
-    flatness = spectral_flatness(mix, sr)
+    flatness = spectral_flatness(layers["perc"] + layers["texture"], sr)
+    rumble_note = f"; {rumble_kind} rumble" if style == "techno" else ""
     notes = []
     if flatness > FLATNESS_WARNING:
         notes.append(
-            f"The mix has become mostly shapeless noise (spectral flatness "
+            f"The percussion and texture are mostly shapeless noise (spectral flatness "
             f"{flatness:.2f}, above {FLATNESS_WARNING}). Try less destruction."
         )
     return LoopVariation(
@@ -431,7 +468,7 @@ def render_variation(
         sample_rate=sr,
         layers=layers,
         mix=mix,
-        description=f"{plan.describe()}; {texture_note}",
+        description=f"{plan.describe()}{rumble_note}; {texture_note}",
         origin=dict(kit.origin),
         flatness=flatness,
         warnings=notes,

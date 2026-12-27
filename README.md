@@ -237,18 +237,23 @@ What it does:
    is the small tempo difference described under **Analysis** above.
    Sound that runs past the end, such as a reverb tail,
    is wrapped around to the start, so the loop repeats without a click.
+   The variations use different parts of the source for their texture; a
+   short source has few parts, so the same part then starts at another
+   bar or beat.
    Breakbeat uses patterns loosely after classic funk breaks, with swing;
    techno uses a steady kick on every beat. The techno kick is
    **synthesized** (a sine wave falling in pitch, tuned to the source's
    strongest low frequency and distorted), with the attack of one of the
    source's low hits layered on top when there is one. Its rumbling tail
    is the kick's own reverb, distorted, darkened and pushed down at each
-   kick. All other sounds come from the source.
+   kick; it takes turns between four rhythms (swell, rolling,
+   offbeat and gallop). All other sounds come from the source.
 3. **Output.** Each variation is written as three layers of exactly the
    same length (`low`, `perc` and `texture`) and a rough `mix`. Import
    the layers into Audacity at time zero and they line up; at full
-   volume together they make the mix. No file goes above -1 dBFS (about
-   0.89 of full scale), so nothing clips. File names carry the style,
+   volume together they make the mix. No WAV or FLAC file goes above
+   -1 dBFS (about 0.89 of full scale), so nothing clips; MP3 encoding
+   changes the peaks a little (0.95 was measured). File names carry the style,
    tempo and variation, for example `techno_145bpm_v2_low.wav`.
    `loops.json` records the analysis and every choice that was made.
    Every file also gets the source file's `artist` and `comment` tags
@@ -261,11 +266,13 @@ Settings, each from 0 to 1:
 - `--destruction` (default 0.3): how harsh. It raises distortion, bit
   and sample-rate reduction (coarser, grittier sound) and resonant
   feedback (a very short echo fed back into itself, so it rings at a
-  pitch tuned to the source).
+  pitch tuned to the source). Part of the original rise and fall in
+  loudness is put back afterwards, so harsh loops keep their rhythm.
 - `--drift` (default 0): how much the loop changes from bar to bar. With
   drift the loop is 8 bars long (or 16 with `--bars 16`); the changes
   grow towards the middle and fade out towards the end, so the loop
-  still joins up. With 0, every bar of the drums is the same.
+  still joins up. With 0, every bar of the drums is the same; the
+  texture can still last several bars before it repeats.
 
 Other options: `--style breakbeat`, `--style techno` or `--style both`
 (the default); `--variations` (default 4 per style); `--seed` (the same
@@ -276,10 +283,14 @@ for loops.
 
 Randomness only chooses between musical options (which pattern, which
 hit plays which part, which bars change with drift); it is never the
-sound itself. If a mix still ends up mostly shapeless noise, the command
-warns; this is measured by *spectral flatness*, which is near 0 for a
-clear tone and about 0.56 for white noise, and the warning starts at
-0.3.
+sound itself. If the percussion and texture still end up mostly shapeless
+noise, the command warns; this is measured by *spectral flatness*, which
+is near 0 for a clear tone and about 0.56 for white noise, and the
+warning starts at 0.25. The measure can miss noise from a
+destruction of about 0.3 upwards, so the command also says when the source itself is noise.
+
+The command stops with a message if the source is missing, silent,
+damaged, shorter than 0.05 seconds or has more than two channels.
 
 Limitations: the band sorting is rough (a kick with a loud click can
 land in the middle band); a phase vocoder stretches the texture to the
