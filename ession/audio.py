@@ -173,6 +173,13 @@ class Audio:
     # ── Manipulation ─────────────────────────────────────────────
 
     def normalize(self, peak: float = 1.0) -> Self:
+        """Scale the clip so that its loudest sample is ``peak``.
+
+        Changes the clip itself and returns it. A clip that is
+        silent or has no samples is left unchanged.
+        """
+        if len(self) == 0:
+            return self
         max_val = np.max(np.abs(self.data))
         if max_val == 0:
             return self

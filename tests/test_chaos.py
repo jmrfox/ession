@@ -41,6 +41,30 @@ def test_logistic_repr():
     assert repr(LogisticMap(3.5, 0.25)) == "LogisticMap(r=3.5, x0=0.25)"
 
 
+@pytest.mark.parametrize("r", [-1, 0, 0.5, 1, 4.0001, 5, float("nan")])
+def test_logistic_refuses_growth_rates_that_run_away_or_die(r):
+    with pytest.raises(ValueError, match="r must be"):
+        LogisticMap(r=r, x0=0.4)
+
+
+@pytest.mark.parametrize("x0", [-0.1, 0, 1, 1.5, float("nan")])
+def test_logistic_refuses_starts_outside_zero_to_one(x0):
+    with pytest.raises(ValueError, match="x0 must be"):
+        LogisticMap(x0=x0)
+
+
+def test_logistic_refuses_the_start_that_sticks_at_zero():
+    with pytest.raises(ValueError, match="stays at 0"):
+        LogisticMap(r=4, x0=0.5)
+
+
+def test_logistic_does_not_get_stuck_at_zero_through_rounding():
+    # This start reaches 0.5 (up to rounding) after one step, and so 1 after two.
+    xs = LogisticMap(r=4, x0=(2 - np.sqrt(2)) / 4).iterate(1000)
+    assert xs.min() > 0 and xs.max() < 1
+    assert xs[100:].std() > 0.2
+
+
 # ── Lorenz attractor ────────────────────────────────────────────
 
 
@@ -96,3 +120,7 @@ def test_lorenz_to_control_scales_each_column_to_zero_one():
     assert ctrl.shape == (500, 3)
     np.testing.assert_allclose(ctrl.min(axis=0), 0)
     np.testing.assert_allclose(ctrl.max(axis=0), 1)
+
+
+def test_lorenz_control_of_length_zero_is_empty():
+    assert LorenzAttractor().to_control(0).shape == (0, 3)

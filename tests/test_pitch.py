@@ -53,3 +53,7 @@ def test_parse_pitch_accepts_numbers_and_names():
     assert isinstance(parse_pitch(440), float)
     assert parse_pitch(0) == 0.0
     assert parse_pitch("A5") == pytest.approx(880.0)
+
+
+def test_parse_pitch_accepts_none_as_a_rest():
+    assert parse_pitch(None) == 0.0

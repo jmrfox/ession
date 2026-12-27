@@ -106,8 +106,9 @@ from ession import (
     PoissonProcess,
 )
 
-# Stereo sound traced out by the Lorenz system.
-lorenz = LorenzAttractor(dt=1 / 44100)
+# Stereo sound traced out by the Lorenz system. The time step dt sets the
+# pitch: 0.75 * 55 / 44100 gives a rough tone at about 55 Hz.
+lorenz = LorenzAttractor(dt=0.75 * 55 / 44100)
 lorenz.to_stereo(duration=2.0).write("audio/lorenz.wav")
 
 # Short high blips scattered at random moments, about 15 per second.
@@ -117,7 +118,7 @@ cloud.normalize(0.9)
 
 # Layer the blips over a mono Lorenz drone. Mixed clips must have the
 # same number of channels, so the drone uses to_audio (mono), not to_stereo.
-drone = LorenzAttractor(dt=1 / 44100).to_audio(duration=3.0)
+drone = LorenzAttractor(dt=0.75 * 55 / 44100).to_audio(duration=3.0)
 Audio.mix(drone, cloud, levels=[0.3, 0.7]).write("audio/mix.wav")
 ```
 
@@ -194,8 +195,8 @@ Audio.mix(lead, bass).normalize().write("audio/graph_over_rhythm.wav")
 
 `scripts/melody_rhythm_example.py` is a longer version of this example. A
 random walk stops early if it reaches a pitch with no arrows leaving it, and
-an L-system's text can grow very fast, so use few `iterations` (or set
-`max_notes`).
+an L-system's text can grow very fast, so use few `iterations`. The setting
+`max_notes` limits how many notes are played, not how far the text grows.
 
 ### The loop lab: loops to layer in Audacity
 
@@ -208,7 +209,8 @@ uv run scripts/loop_lab.py my_sample.wav
 
 The files go into `audio/loops/my_sample/` (choose another folder with
 `--out`). Open `index.html` in that folder to play every variation in a
-browser.
+browser. [Page 15 of the guide](docs/15-loop-lab.md) explains the mathematics
+of each step.
 
 What it does:
 
@@ -333,13 +335,9 @@ project.
 
 ## Known limitations
 
-- `CellularAutomaton.to_spectral` warns with SciPy's "NOLA condition failed"
-  message when used with its default settings (width 256, hop length 512).
-  With those settings each frame is shorter than the gap between frames, so
-  the result has short silent gaps. A hop length smaller than the width, for
-  example `hop_length=width // 4`, avoids this.
-- `BrownianMotion.to_control` squashes an unbounded random walk into a range.
-  Over long runs the walk drifts far from zero, so the control signal sticks
-  at the top or bottom of the range. `OrnsteinUhlenbeck.to_control` does not
-  have this problem.
+- `CellularAutomaton` with rule 60, 90 or 102 dies out if the width is a power
+  of two, such as 256. The default width, 257, avoids this.
+- `BrownianMotion.to_control` and `OrnsteinUhlenbeck.to_control` stretch the
+  whole signal to fill the range, so signals of different lengths are
+  stretched differently.
 - In `Sequence.render`, a `repeat` of 0 or less plays the sequence once.

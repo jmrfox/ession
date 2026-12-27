@@ -17,7 +17,6 @@ pictures.
 
 import argparse
 import tempfile
-import warnings
 from pathlib import Path
 
 import matplotlib
@@ -44,6 +43,8 @@ from ession import (
     ToneGraph,
 )
 from ession.generators.lsystem import PENTATONIC_SCALE
+from ession.looplab.patterns import drift_curve, plan_pattern
+from ession.looplab.render import _duck, _Grid, _rumble_gate
 
 OUT = Path(__file__).resolve().parent.parent / "docs" / "figures"
 SR = Audio.DEFAULT_SAMPLE_RATE
@@ -320,13 +321,12 @@ def random_walks() -> None:
         axes[1, 0].plot(OrnsteinUhlenbeck(theta=0.02, sigma=1, seed=seed).sample(1000),
                         color=colour, linewidth=1)
     axes[0, 1].plot(BrownianMotion(seed=1).to_control(1000), color=BLUE, linewidth=1)
-    axes[1, 1].plot(OrnsteinUhlenbeck(theta=0.02, sigma=1, seed=1).to_control(1000),
-                    color=BLUE, linewidth=1)
+    axes[1, 1].plot(OrnsteinUhlenbeck(seed=1).to_control(1000), color=BLUE, linewidth=1)
     axes[0, 0].set(title="Brownian motion, three seeds", ylabel="Value")
     axes[1, 0].set(title="Ornstein-Uhlenbeck, three seeds (theta 0.02)", ylabel="Value",
                    xlabel="Step")
-    axes[0, 1].set(title="BrownianMotion.to_control sticks at the ends", ylim=(-0.05, 1.05))
-    axes[1, 1].set(title="OrnsteinUhlenbeck.to_control keeps moving", ylim=(-0.05, 1.05),
+    axes[0, 1].set(title="BrownianMotion.to_control fills the range", ylim=(-0.05, 1.05))
+    axes[1, 1].set(title="OrnsteinUhlenbeck.to_control (default settings)", ylim=(-0.05, 1.05),
                    xlabel="Step")
     save(fig, "random_walks")
 
@@ -367,18 +367,17 @@ def automata() -> None:
 
 
 def automata_spectral() -> None:
-    """The default hop length against a shorter one."""
-    fig, axes = plt.subplots(1, 2, figsize=(9.5, 2.8), sharey=True)
-    for ax, hop in zip(axes, [512, 64]):
-        ca = CellularAutomaton(30, width=256, seed=1)
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # the NOLA warning is the point here
-            y = ca.to_spectral(400, hop_length=hop).data[:, 0]
-        y = y[: int(0.1 * SR)]
-        ax.plot(np.arange(len(y)) / SR * 1000, y, color=BLUE, linewidth=0.7)
-        ax.set(title=f"hop_length={hop}" + (" (default)" if hop == 512 else ""),
-               xlabel="Time (ms)")
-    axes[0].set_ylabel("Sample value")
+    """The same rows as sound, with few and with many cells."""
+    fig, axes = plt.subplots(1, 2, figsize=(9.5, 3), sharey=True)
+    for ax, width in zip(axes, [257, 2048]):
+        start = np.zeros(width, dtype=int)
+        start[round(5000 / (SR / 2) * (width - 1))] = 1  # the cell nearest 5 kHz
+        y = CellularAutomaton(90, width=width, seed=1).to_spectral(200, start).data[:, 0]
+        n = 256 if width == 257 else 2048
+        ax.specgram(y, NFFT=n, noverlap=n * 7 // 8, Fs=SR / 1000, cmap=BLUES, vmin=-75, vmax=-25)
+        ax.set(title=f"{width} cells, {len(y) / SR:.2f} seconds", xlabel="Time (ms)")
+        ax.grid(False)
+    axes[0].set_ylabel("Frequency (kHz)")
     save(fig, "automata_spectral")
 
 
@@ -453,10 +452,49 @@ def entropy_arc() -> None:
     save(fig, "entropy_arc")
 
 
+def loop_lab() -> None:
+    """A drum pattern by density, the ducking curve, and the drift curve."""
+    fig, (ax, duck, drift) = plt.subplots(
+        1, 3, figsize=(11, 3.1), gridspec_kw={"width_ratios": [1.8, 1.4, 1]}
+    )
+    roles = ["kick", "snare", "ghost", "hat", "perc"]
+    drawn = set()
+    for density, colour, label in [(0.0, INK, "0 (always)"), (0.5, BLUE, "0.5"),
+                                   (1.0, "#a9cdf5", "1")]:
+        plan = plan_pattern("breakbeat", 1, density, 0.0, np.random.default_rng(3), "amen")
+        for event in plan.events:
+            if (event.step, event.role) not in drawn:
+                drawn.add((event.step, event.role))
+                ax.add_patch(plt.Rectangle((event.step + 0.06, roles.index(event.role) + 0.1),
+                                           0.88, 0.8, color=colour))
+        ax.plot([], [], "s", color=colour, markersize=8, label=label)
+    ax.set(xlim=(0, 16), ylim=(len(roles), 0), xlabel="Step (sixteenth notes in one bar)")
+    ax.set_title("Hits that join at each density", pad=22)
+    ax.set_yticks(np.arange(len(roles)) + 0.5, roles)
+    ax.set_xticks(np.arange(0, 16, 4) + 0.5, ["1", "5", "9", "13"])
+    ax.grid(False)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 0.98), ncols=3, fontsize=8.5,
+              handletextpad=0.2, columnspacing=1)
+    grid = _Grid(1, 145.0, SR)
+    kicks = [grid.position(s) for s in (0, 4, 8, 12)]
+    beats = np.arange(grid.length) / grid.beat
+    curve = _duck(kicks, grid.length, grid.beat, SR)
+    duck.plot(beats, curve, color="#aaaaaa", label="ducking")
+    duck.plot(beats, curve * _rumble_gate("rolling", grid), color=BLUE, label="rolling rumble")
+    duck.set(xlabel="Time (beats, kick on each)", ylabel="Volume", xlim=(0, 4), ylim=(0, 1.35))
+    duck.set_title("Techno volume curves", pad=22)
+    duck.legend(loc="upper right", ncols=2, fontsize=8.5)
+    drift.bar(np.arange(1, 9), drift_curve(8, 1.0), color=BLUE)
+    drift.set(xlabel="Bar", ylabel="Drift", ylim=(0, 1.05))
+    drift.set_title("Drift 1 over 8 bars", pad=22)
+    drift.grid(axis="x", visible=False)
+    save(fig, "loop_lab")
+
+
 FIGURES = [
     clipping, waveforms, aliasing, euclidean, markov, tone_graph, lsystem,
     grain_cloud, random_walks, poisson, automata, automata_spectral,
-    logistic, lorenz, entropy_arc,
+    logistic, lorenz, entropy_arc, loop_lab,
 ]
 
 

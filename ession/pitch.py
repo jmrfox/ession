@@ -44,11 +44,13 @@ def note_to_freq(name: str) -> float:
     return midi_to_freq(note_to_midi(name))
 
 
-def parse_pitch(pitch: float | str) -> float:
-    """Accept a frequency (float/int) or note name (str).
+def parse_pitch(pitch: float | str | None) -> float:
+    """Accept a frequency (float/int), note name (str) or rest.
 
-    Returns frequency in Hz. Returns 0.0 for rest values.
+    Returns frequency in Hz. Rests (0 or ``None``) give 0.0.
     """
+    if pitch is None:
+        return 0.0
     if isinstance(pitch, str):
         return note_to_freq(pitch)
     return float(pitch)

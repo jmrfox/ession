@@ -87,18 +87,54 @@ def test_to_spectral_of_empty_grid_is_silent():
     assert not a.data.any()
 
 
-def test_to_spectral_default_settings_warn():
-    """Known limitation, kept on purpose so it is noticed.
+@pytest.mark.parametrize("width", [64, 256, 257, 2048])
+def test_to_spectral_default_is_continuous(width):
+    """The default used to give isolated spikes with silence between them."""
+    ca = CellularAutomaton(rule=30, width=width, seed=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # SciPy used to warn "NOLA condition failed"
+        x = ca.to_spectral(100, ca.random_initial()).data[:, 0]
+    assert np.mean(np.abs(x) < 0.01) < 0.1  # it was 98% of all samples
+    assert np.sqrt(np.mean(x**2)) > 0.1
+    # Every stretch as long as one row sounds.
+    pieces = x[: len(x) // width * width].reshape(-1, width)
+    assert np.abs(pieces).max(axis=1).min() > 0.1
 
-    With the default width (256) and hop length (512), each frame is only
-    256 samples long but frames start 512 samples apart, so SciPy warns that
-    the spectrogram cannot be turned back into sound exactly. This test
-    records that behaviour; see the pull request for details.
-    """
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        CellularAutomaton(seed=1).to_spectral(10, sample_rate=SR)
-    assert any("NOLA" in str(w.message) for w in caught)
+
+def test_to_spectral_refuses_hops_that_leave_gaps():
+    ca = CellularAutomaton(width=64, seed=1)
+    assert len(ca.to_spectral(10, hop_length=32)) > 0
+    for bad in (0, 33, 512):
+        with pytest.raises(ValueError, match="hop_length"):
+            ca.to_spectral(10, hop_length=bad)
+
+
+def test_to_note_triggers_default_follows_the_starting_cell():
+    """The default used to be the edge cell, silent for 129 steps."""
+    triggers = CellularAutomaton(rule=30).to_note_triggers(16)
+    assert "".join("x" if t else "." for t in triggers) == "xx.xxx..xx...x.x"
+
+
+def test_rule_90_survives_at_the_default_width():
+    """At the old default width of 256, every row from 128 on was empty."""
+    assert CellularAutomaton(rule=90).run(3000).any(axis=1).all()
+    old = CellularAutomaton(rule=90, width=256, seed=1)
+    assert not old.run(300)[128:].any()
+    assert not old.run(300, old.random_initial())[128:].any()
+
+
+@pytest.mark.parametrize(
+    "call, message",
+    [
+        (lambda: CellularAutomaton(width=0), "width"),
+        (lambda: CellularAutomaton(width=8).run(0), "generations"),
+        (lambda: CellularAutomaton(width=8).run(2, []), "8 values"),
+        (lambda: CellularAutomaton(width=2).run(2, [0, 2]), "only 0 and 1"),
+    ],
+)
+def test_bad_input_is_explained(call, message):
+    with pytest.raises(ValueError, match=message):
+        call()
 
 
 def test_to_note_triggers():

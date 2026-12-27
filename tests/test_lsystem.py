@@ -136,3 +136,10 @@ def test_expand_refuses_before_building_oversized_text():
     assert peak < 10_000_000
     # A text exactly at the limit is allowed.
     assert len(LSystem("F", {"F": "FF"}).expand(3, max_length=8)) == 8
+
+
+def test_max_notes_does_not_limit_text_growth():
+    """As the README and docs/ say: only fewer rounds avoid this error."""
+    system = LSystem("F", {"F": "F+F-F"})
+    with pytest.raises(ValueError, match="fewer iterations"):
+        system.generate_notes(15, max_notes=5)

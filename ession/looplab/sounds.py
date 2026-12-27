@@ -57,8 +57,8 @@ def synth_kick(sr: int, root_hz: float, seconds: float = 0.45, punch: float = 5.
 
     The pitch starts at ``punch`` times the root and falls to the root
     within about 30 ms; the loudness fades over about 0.2 s. The root
-    is the source's strongest low frequency moved by octaves into the
-    range 42 to 62 Hz, so the kick is in tune with the source. Returns
+    is the source's strongest low frequency, moved by octaves into the
+    range 42 to 84 Hz (see :func:`kick_root`), so the kick is in tune with the source. Returns
     a stereo array (both channels equal) with peak 1.
     """
     f0 = kick_root(root_hz)
@@ -72,7 +72,12 @@ def synth_kick(sr: int, root_hz: float, seconds: float = 0.45, punch: float = 5.
 
 
 def kick_root(root_hz: float) -> float:
-    """Move a frequency by whole octaves into the range 42 to 62 Hz."""
+    """Move a frequency by whole octaves into the range 42 to 84 Hz.
+
+    The aim is 42 to 62 Hz, but that is less than an octave wide, so
+    frequencies between 62 and 84 Hz have no place in it and stay as
+    they are.
+    """
     f = float(root_hz) if root_hz > 0 else 55.0
     while f > 62:
         f /= 2
