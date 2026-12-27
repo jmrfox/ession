@@ -123,7 +123,7 @@ def render_page(summary: dict) -> str:
         sounds = "; ".join(f"{k}: {val}" for k, val in sorted(v["sounds"].items()))
         rows.append(
             f"<tr><th>{e(v['style'])} {v['variation']}<br><small>{v['tempo']:g} BPM, "
-            f"{v['bars']} bars</small></th>{cells}</tr>"
+            f"{v['bars']} bars<br>exact: {v['tempo_exact']:.4f} BPM</small></th>{cells}</tr>"
             f"<tr class=desc><td></td><td colspan=4>{e(v['description'])}"
             f"<br><small>Sounds: {e(sounds)}</small>{warn}</td></tr>"
         )
@@ -148,7 +148,9 @@ audio {{ width: 210px; }}
 drift {s['drift']}, seed {s['seed']}, {s['bars']} bars, format {e(s['format'])}.</p>
 <p>Each row is one variation. The three layers line up exactly: in Audacity, import
 them and leave them at time zero. Played together at full volume they make the mix.
-Every player repeats its file. Browsers can leave a tiny gap where a file starts
+The exact tempo under each name is the one to type into Audacity or another
+music program so that its grid matches the loop; it differs from the tempo in
+the file name by less than 0.05%. Every player repeats its file. Browsers can leave a tiny gap where a file starts
 again, so judge the join in Audacity, which loops without a gap.</p>
 {credit_html}
 {notes}

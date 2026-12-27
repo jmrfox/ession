@@ -215,7 +215,16 @@ What it does:
    by where its energy sits in pitch. It also guesses the tempo. The guess
    can be off by a factor of two, so each style doubles or halves it into
    its own range (breakbeat 120 to 180 BPM, techno 130 to 160 BPM);
-   `--tempo` sets the tempo by hand. A source with fewer than four clear
+   `--tempo` sets the tempo by hand. Whichever way the tempo is chosen,
+   the loops really play at a slightly different tempo, less than 0.05%
+   away (the reason is under **Loops** below). For example, 145 BPM at
+   44,100 samples per second becomes 145.0022 BPM, and 160.8 BPM becomes
+   160.7924 BPM. To make the grid of Audacity or another music program
+   (a *DAW*, digital audio workstation) match the loops exactly, type in
+   this exact tempo, not the one in the file name. The command prints it,
+   the listening page shows it, and `loops.json` records it as
+   `tempo_exact`. It equals 15 × sample rate ÷ samples per sixteenth note.
+   A source with fewer than four clear
    hits, such as a drone, is treated as a texture: no tempo is guessed,
    the style's default tempo is used (140 or 145 BPM), and the percussion
    is cut from the source's loudest moments.
@@ -225,9 +234,8 @@ What it does:
    sixteenths. So every hit lands exactly on a sample, timing errors
    never add up on repeat, and loops of 4, 8 or 16 bars at the same
    tempo stay in line in Audacity however often they repeat. The cost
-   is that the real tempo differs from the one in the file name by less
-   than 0.05% (at 44,100 samples per second); `loops.json` records the
-   real tempo as `tempo_exact`. Sound that runs past the end, such as a reverb tail,
+   is the small tempo difference described under **Analysis** above.
+   Sound that runs past the end, such as a reverb tail,
    is wrapped around to the start, so the loop repeats without a click.
    Breakbeat uses patterns loosely after classic funk breaks, with swing;
    techno uses a steady kick on every beat. The techno kick is

@@ -329,6 +329,9 @@ def test_write_loops_formats(tmp_path, drums, drum_loops, fmt):
             assert np.max(np.abs(data)) <= PEAK + 1e-4
     page = (tmp_path / "index.html").read_text(encoding="utf-8")
     assert all(name in page for name in files.values())
+    exact = summary["variations"][0]["tempo_exact"]
+    assert exact == exact_tempo(var.tempo, SR)
+    assert f"{exact:.4f}" in page
     if fmt == "mp3":
         assert "MP3" in " ".join(summary["notes"])
 

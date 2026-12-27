@@ -17,7 +17,10 @@ Settings:
   --drift        0 to 1, how much the loop changes from bar to bar
                  (default 0: every bar repeats unchanged). With drift the
                  loop is 8 bars long unless --bars 16 is given.
-  --tempo        tempo in BPM; overrides the estimate from the source
+  --tempo        tempo in BPM; overrides the estimate from the source.
+                 The loops really play up to 0.05% off this tempo, because
+                 each sixteenth note is a whole number of samples; the
+                 exact tempo to type into a DAW is printed for each style.
   --seed         the same seed always gives the same loops
 
 The input can be WAV, FLAC or MP3. The output is WAV unless --format
@@ -116,7 +119,10 @@ def main(argv: list[str] | None = None) -> int:
         variations, out_dir, analysis, settings, args.format, source_name=args.input.name
     )
     for v in result["variations"]:
-        log.info("%s %d at %g BPM: %s", v["style"], v["variation"], v["tempo"], v["description"])
+        log.info(
+            "%s %d at %g BPM (exact tempo for a DAW grid: %.4f): %s",
+            v["style"], v["variation"], v["tempo"], v["tempo_exact"], v["description"],
+        )
         for w in v["warnings"]:
             log.warning("  warning: %s", w)
     for note in result["notes"]:
