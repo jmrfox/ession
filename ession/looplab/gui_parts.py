@@ -129,7 +129,7 @@ def card(loops: session.LoopSet, entry: dict) -> str:
     """The players and the description of one variation, as HTML."""
     e = html.escape
     players = "".join(
-        f"<div><span>{e(PLAYER_NAMES.get(layer, layer.capitalize()))}</span>{player(loops.folder / entry['files'][layer])}</div>"
+        f"<div><span>{e(PLAYER_NAMES.get(layer, layer[0].upper() + layer[1:]))}</span>{player(loops.folder / entry['files'][layer])}</div>"
         for layer in entry["files"]
     )
     warnings = "".join(f"<p class='warn'>Warning: {e(w)}</p>" for w in entry["warnings"])
@@ -524,7 +524,7 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
         ticked = [label for label in ticked if label in marks]
         return marks, ticked, gr.update(choices=list(marks), value=ticked), "\n\n".join(parts)
 
-    gr.Markdown("## 3. Favourites")
+    gr.Markdown("## Favourites")
     chosen = gr.CheckboxGroup(
         # Gradio would lock the ticks, because no step reads them directly.
         [], label="Marked favourites", interactive=True,
@@ -537,7 +537,7 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
         save_button = gr.Button("Save favourites", variant="primary", scale=1)
     report = gr.Markdown()
     gr.Markdown(
-        "## 4. Listen\nEvery player repeats its loop, and starting one stops the "
+        "## Listen\nEvery player repeats its loop, and starting one stops the "
         "others. A browser can leave a tiny gap where a loop starts again; "
         "Audacity does not."
     )

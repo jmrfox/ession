@@ -1,6 +1,6 @@
 # 17. The auto kit (in development)
 
-Previous: [The loop lab page](16-loop-lab-page.md) · [Index](README.md)
+Previous: [The loop lab page](16-loop-lab-page.md) · [Index](README.md) · Next: [Two recordings](18-two-recordings.md)
 
 ## The idea
 

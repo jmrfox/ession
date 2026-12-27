@@ -141,6 +141,14 @@ def test_the_source_tempo_can_be_enforced_on_other_cuts(late):
     assert free > half > full and full <= 1
 
 
+def test_a_shorter_loop_does_not_play_its_first_beat_twice():
+    """The hits lie a little before the beats, as a cut often does."""
+    moments = np.append(0, 0.5 * np.arange(1, 16) - 0.004)
+    pieces = cut(prepare(hits_at(moments, 8), "x.wav", 120), CutSettings("hits"))
+    for bars, count in ((1, 4), (2, 8), (4, 16), (8, 32)):
+        assert len(render(pieces, SliceSettings(bars=bars)).events) == count
+
+
 # ── Loose ───────────────────────────────────────────────────────
 
 

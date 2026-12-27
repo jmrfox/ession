@@ -130,7 +130,7 @@ def loops_html(summary: dict, folder: str = "") -> str:
     rows = []
     for v in summary["variations"]:
         players = "".join(
-            f"<div>{e(layer.capitalize())}<audio controls loop preload=none "
+            f"<div>{e(layer[0].upper() + layer[1:])}<audio controls loop preload=none "
             f"src=\"{e(folder + name)}\"></audio></div>"
             for layer, name in v["files"].items()
         )

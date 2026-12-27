@@ -63,7 +63,8 @@
 ## Loop lab
 
 - [x] **Slicer** — Cut one recording, order the pieces, and change them only if asked (`ession.looplab`, pages 15 and 16).
-- [ ] **Two or more recordings** — Let recordings interact: the rhythm of one with the sounds of another, matching pieces, loudness control, shared pitch or spectrum, call and response. **Partial:** `arrange` already takes the rhythm and the sounds as two separate inputs.
+- [ ] **Two or more recordings** — Let recordings interact: the rhythm of one with the sounds of another, matching pieces, loudness control, shared pitch or spectrum, call and response. **Partial:** rhythm, matching and loudness control exist (page 18); shared pitch or spectrum and call and response do not. The page takes two recordings, and the command line up to eight.
+- [ ] **Audacity project** — Write an Audacity project with one track for each recording. **Partial:** the tracks already share one length, tempo and sample rate, and `loops.json` lists them.
 - [ ] **Auto kit** — The automatic drum kit gives similar drums for different recordings. It is kept as a separate feature that is off by default.
 
 ## Infrastructure

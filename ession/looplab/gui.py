@@ -145,9 +145,9 @@ def _one_recording(work: Path, numbers: itertools.count) -> None:
     steps = source_steps(work, numbers, read)
     with gr.Row():
         with gr.Column(scale=1, min_width=340):
-            gr.Markdown("## 1. Source")
+            gr.Markdown("## Source")
             fields = source_inputs()
-            gr.Markdown("## 2. Settings")
+            gr.Markdown("## Settings")
             preset = gr.Dropdown(
                 [(p.label, name) for name, p in PRESETS.items()], value="rearrange",
                 label="What do you want to do?",

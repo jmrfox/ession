@@ -305,9 +305,14 @@ def source_slots(
     period = beat * max(1, round(beats) if m.is_loop else int(np.ceil(beats - 0.02)))
     out = []
     for turn in range(int(np.ceil(length / period))):
-        for i, p in enumerate(timed):
+        # If the loop ends inside the recording, a cut just before that end
+        # belongs to the next beat. The loop plays its own first piece there,
+        # and both together would sound like a double hit.
+        inside = (turn + 1) * period > length + 1 and pieces.settings.method != "grains"
+        end = length - (0.02 * m.sample_rate if inside else 1)
+        for p in timed:
             start = turn * period + place(p.start)
-            if start >= length - 1:
+            if start >= end:
                 break
             # Until the next cut point. Grains overlap and last as long as they are.
             span = place(p.end) - place(p.start)

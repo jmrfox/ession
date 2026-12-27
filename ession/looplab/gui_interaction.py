@@ -138,7 +138,7 @@ def _interaction_controls(start: dict) -> dict[str, gr.components.Component]:
             choice("control.direction", "Direction", DIRECTIONS)
             choice("control.mode", "Effect", MODES)
             slider("control.depth", "Depth (decibels)", 0, 60, 1,
-                   "The largest change. 6 decibels is half the volume, 48 is almost silent.")
+                   "The largest change. 6 decibels halve the height of the waveform, 48 is almost silent.")
             slider("control.attack", "Attack (milliseconds)", 0, 500, 1,
                    "How fast the control sets in when the leader becomes loud.")
             slider("control.release", "Release (milliseconds)", 0, 2000, 10,

@@ -44,6 +44,14 @@ from ession import (
 )
 from ession.generators.lsystem import PENTATONIC_SCALE
 from ession.looplab import CutSettings, OrderSettings, cut, prepare
+from ession.looplab.interaction import (
+    ControlSettings,
+    InteractionSettings,
+    apply_preset,
+    control_amount,
+    control_gain,
+    make_interactions,
+)
 from ession.looplab.ordering import Grid, arrange
 from ession.looplab.patterns import drift_curve, plan_pattern
 from ession.looplab.render import _duck, _Grid, _rumble_gate, step_samples
@@ -545,10 +553,69 @@ def loop_lab() -> None:
     save(fig, "loop_lab")
 
 
+def two_recordings() -> None:
+    """A rhythm that is taken over, the volume from loudness control, drifting beats."""
+    rng = np.random.default_rng(5)
+    t = np.arange(SR // 4) / SR
+    kick = np.sin(2 * np.pi * 60 * t) * np.exp(-t / 0.07)
+    click = rng.normal(0, 0.3, len(t)) * np.exp(-t / 0.02)
+
+    def sounds(places: list[tuple[float, np.ndarray]], seconds: float) -> Audio:
+        x = np.zeros(int(seconds * SR))
+        for at, sound in places:
+            a = int(at * SR)
+            x[a : a + len(sound)] += sound[: len(x) - a]
+        return Audio(x, SR)
+
+    a = sounds([(at / 8, kick if at in (0, 6, 8) else click) for at in (0, 3, 4, 6, 8, 11, 12, 14)], 2)
+    tone = np.arange(2 * SR) / SR
+    b = Audio(0.3 * np.sin(2 * np.pi * 220 * tone) * (0.4 + 0.6 * (tone * 2 % 1 < 0.9)), SR)
+    sets = [cut(prepare(a, "a", 120), CutSettings("hits")),
+            cut(prepare(b, "b", 120), CutSettings("equal", count=4))]
+    fig, (times, volume, tempo) = plt.subplots(
+        1, 3, figsize=(11, 3.2), gridspec_kw={"width_ratios": [1.4, 1.2, 1.2]}
+    )
+    rows = []
+    for share in (0.0, 0.5, 1.0):
+        settings = InteractionSettings(bars=1, variations=1)
+        apply_preset(settings, "rhythm")
+        settings.rhythm.share = share
+        m = make_interactions(sets, settings)[0]
+        rows.append([e.start / SR for e in m.events[1]])
+        leader = [e.start / SR for e in m.events[0]]
+    for row, (found, colour) in enumerate(zip([leader, *rows[1:]], (INK, BLUE, BLUE))):
+        times.vlines(found, row - 0.35, row + 0.35, color=colour, lw=3)
+    times.set_yticks(range(3), ["A", "B, share 0.5", "B, share 1"])
+    times.set(ylim=(2.6, -0.6), xlim=(-0.05, 2), xlabel="Time (seconds)",
+              title="Events of the leader A and the follower B")
+    times.grid(axis="y", visible=False)
+    track = a.data
+    for release, colour in ((50, "#a9cdf5"), (200, BLUE)):
+        s = ControlSettings(depth=12, release=release, high=150)
+        gain = 20 * np.log10(control_gain(control_amount(track, SR, s), s))
+        volume.plot(np.arange(len(gain))[::50] / SR, gain[::50], color=colour,
+                    label=f"release {release} ms")
+    volume.set(xlabel="Time (seconds)", ylabel="Volume of B (decibels)", xlim=(0, 2),
+               ylim=(-13, 5), title="A lowers B (only the kicks count)")
+    volume.legend(fontsize=8.5, loc="upper right", ncols=2)
+    beats = 0.2 + np.concatenate([[0], np.cumsum(60 / np.linspace(100, 125, 32))])
+    beats += rng.normal(0, 0.012, len(beats))
+    played = sounds([(at, kick) for at in beats], beats[-1] + 0.4)
+    tempo.plot(beats[1:], 60 / np.diff(beats), ".", color="#999999", label="played")
+    for tightness, colour in ((0.0, "#a9cdf5"), (1.0, BLUE)):
+        found = prepare(played, "p", 112, timing="loose", tightness=tightness).beats[2:-2] / SR
+        tempo.plot(found[1:], 60 / np.diff(found), color=colour, label=f"tightness {tightness:g}")
+    tempo.set(xlabel="Time (seconds)", ylabel="Tempo from beat to beat (BPM)", ylim=(90, 150),
+              title="A player who speeds up")
+    tempo.legend(fontsize=8.5, ncols=2, loc="upper left")
+    save(fig, "two_recordings")
+
+
 FIGURES = [
     clipping, waveforms, aliasing, euclidean, markov, tone_graph, lsystem,
     grain_cloud, random_walks, poisson, automata, automata_spectral,
     logistic, lorenz, entropy_arc, auto_kit, loop_lab,
+    two_recordings,
 ]
 
 

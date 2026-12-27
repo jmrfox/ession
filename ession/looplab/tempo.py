@@ -195,12 +195,13 @@ def track_beats(
     a penalty each time the distance from beat to beat changes. The best
     one is found with dynamic programming, which keeps the best score for
     every moment and every distance. ``tightness`` from 0 to 1 sets the
-    penalty: at 1 the distance changes slowly, and at 0 it follows every change. Distances
-    may lie up to 40 percent from that of ``tempo``.
+    penalty: at 1 the distance changes slowly, and at 0 it follows every
+    change. Distances may lie up to 25 percent from that of ``tempo``. A wider
+    range would let the beats change to two thirds of the right tempo.
     """
     n = len(strength)
     middle = 60.0 / tempo * per_second
-    gaps = np.arange(max(2, int(middle / 1.4)), int(np.ceil(middle * 1.4)) + 1)
+    gaps = np.arange(max(2, int(middle / 1.25)), int(np.ceil(middle * 1.25)) + 1)
     x = strength / (np.std(strength) + 1e-12)
     penalty = 10.0 * 10.0 ** (3.0 * tightness)
     reach = max(1, int(np.ceil(0.12 * middle)))  # change of distance from beat to beat
