@@ -266,8 +266,8 @@ What it does:
 
 Settings, each from 0 to 1:
 
-- `--density` (default 0.5): how many optional hits play. Raising it only
-  adds hits; it never swaps them for others.
+- `--density` (default 0.5): how many optional hits play. Without
+  `--drift`, raising it only adds hits; it never swaps them for others.
 - `--destruction` (default 0.3): how harsh. It raises distortion, bit
   and sample-rate reduction (coarser, grittier sound) and resonant
   feedback (a very short echo fed back into itself, so it rings at a

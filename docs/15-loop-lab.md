@@ -84,7 +84,7 @@ The start fades in while the sound that would have followed the end fades out. B
 
 ### Density
 
-Each style has a set of written patterns (6 for breakbeat, 4 for techno). Some hits always play, and the others are optional. Every optional hit gets one random number $u$ between 0 and 1, and plays if $u$ is less than `density`. So `density` is the chance that an optional hit plays. The numbers $u$ stay the same when you change the density, so with the same seed, raising it only adds hits. The left side of the figure shows this.
+Each style has a set of written patterns (6 for breakbeat, 4 for techno). Some hits always play, and the others are optional. Every optional hit gets one random number $u$ between 0 and 1, and plays if $u$ is less than `density`. So `density` is the chance that an optional hit plays. The numbers $u$ stay the same when you change the density, so with the same seed and without drift, raising it only adds hits. The left side of the figure shows this. **Limitation:** with drift (see below), the changes to single bars can turn out differently at another density, so some hits can also disappear.
 
 An extra percussion part plays a [Euclidean rhythm](04-euclidean-rhythms.md) of 3, 5 or 7 hits in 16 steps, all of them optional. Breakbeat also has **swing**: every second sixteenth note is late by 0%, 10% or 20% of a step.
 
@@ -94,7 +94,7 @@ With `drift` $D$, bar $b$ (counting from 0) of a loop with $B$ bars gets the amo
 
 $$D_b = D \sin^2\left(\frac{\pi b}{B}\right).$$
 
-The first bar is unchanged and the middle bar changes most. With probability $D_b$ a bar gets one change: a fill, a missing kick, a quick triple hit, other sounds, or more hits. If it does, it can get a second one with probability $D_b^2$. The destruction $d$ (next section) rises along the same curve, to
+The first bar is unchanged and the middle bar changes most. With probability $D_b$ a bar gets one change: a fill, a missing kick, a quick triple hit, other sounds, or more hits. If it does, a second one is drawn with probability $D_b^2$. The second draw has no effect if it picks the same one of the five changes again, which happens one time in five. The destruction $d$ (next section) rises along the same curve, to
 
 $$d_b = d + 0.6 D_b (1 - d).$$
 
@@ -118,7 +118,7 @@ In techno, other sounds make room for the kick. If the last kick was $t$ beats a
 
 $$q(t) = \min\left(1, \frac{t}{0.75}\right)^2,$$
 
-so it is zero at the kick and full after three quarters of a beat. (In the last 5 milliseconds before a kick it falls to zero in a straight line, to avoid a click.) This imitates **sidechain compression**, in which one sound controls the volume of another. The rumble is the reverb of the kick, distorted and filtered below about 180 Hz, multiplied by $q$ and by one of four rhythms. The texture is multiplied by $0.3 + 0.7 q$, so it never disappears completely.
+so it is zero at the kick and full after three quarters of a beat. (In the last 5 milliseconds before a kick it falls to zero in a straight line, to avoid a click.) This imitates **sidechain compression**, in which one sound controls the volume of another. The rumble is the reverb of the kick, distorted and filtered below about 180 Hz, multiplied by $q$ and by one of four rhythms. The techno texture is first switched on in a rhythm of 5, 7, 9 or 11 of the 16 steps, spread evenly like a [Euclidean rhythm](04-euclidean-rhythms.md). Each time, it starts at full volume and fades over two steps, and an echo three steps later fills part of the gaps. The result is multiplied by $0.3 + 0.7 q$, so the kick lowers the texture to 30% but does not silence it.
 
 ### Destruction
 
