@@ -86,6 +86,15 @@ def default_out_dir(input_path: Path) -> Path:
     return Path("audio") / "loops" / stem
 
 
+def fit_mp3(source: Audio) -> Audio:
+    """``source`` at a sample rate that MP3 can store (unchanged if it is one)."""
+    if source.sample_rate in MP3_SAMPLE_RATES:
+        return source
+    target = 48000 if source.sample_rate > 48000 else 44100
+    log.info("MP3 cannot store %d samples per second; using %d", source.sample_rate, target)
+    return resample(source, target)
+
+
 def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args(argv)
@@ -112,10 +121,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         source = Audio.read(args.input)
-        if args.format == "mp3" and source.sample_rate not in MP3_SAMPLE_RATES:
-            target = 48000 if source.sample_rate > 48000 else 44100
-            log.info("MP3 cannot store %d samples per second; using %d", source.sample_rate, target)
-            source = resample(source, target)
+        if args.format == "mp3":
+            source = fit_mp3(source)
         analysis = analyze(source)
     except (ValueError, sf.LibsndfileError) as err:
         log.error("Cannot use %s: %s", args.input, err)

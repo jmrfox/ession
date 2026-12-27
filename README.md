@@ -302,6 +302,25 @@ seconds longer while librosa prepares itself; and the tests check
 numbers (lengths, alignment, levels, formats, repeatability), not
 whether the loops sound good.
 
+### The loop lab in your browser
+
+The same loop lab can be used as a page in the browser, without typing
+settings in a terminal. This one command starts it and opens the page:
+
+```sh
+uv run scripts/loop_lab_gui.py
+```
+
+Drop in a WAV, FLAC or MP3 file (or type its path), press **Make
+variations**, listen to each mix and its layers, mark the ones you like,
+and press **Save favourites**. They are saved in `audio/favourites/`
+unless you choose another folder, and earlier saves are never overwritten.
+Loops that you do not save are deleted when you stop the program with
+Ctrl+C in the terminal. The page is only reachable from your own
+computer. The [guide page](docs/15-loop-lab-page.md) explains every
+control. The page is built with [Gradio](https://www.gradio.app), a
+library that makes web pages from Python.
+
 ### Example scripts in `scripts/`
 
 - `example_1.py` renders a repeated two-chord pattern.
@@ -310,6 +329,7 @@ whether the loops sound good.
 - `melody_rhythm_example.py` writes Euclidean rhythm, L-system and tone
   graph examples (see above).
 - `loop_lab.py` turns one sound file into loops (see above).
+- `loop_lab_gui.py` opens the loop lab as a page in the browser (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
   them with `--help` to see how, for example

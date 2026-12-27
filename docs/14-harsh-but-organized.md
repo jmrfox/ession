@@ -1,6 +1,6 @@
 # 14. Harsh but organized: combining the parts
 
-Previous: [Working with recordings](13-working-with-recordings.md) · [Index](README.md)
+Previous: [Working with recordings](13-working-with-recordings.md) · [Index](README.md) · Next: [The loop lab page](15-loop-lab-page.md)
 
 ## The idea
 
