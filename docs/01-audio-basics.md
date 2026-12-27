@@ -101,9 +101,9 @@ layered.normalize(0.9).write("audio/docs/01_layered.wav")
 
 The echo clip has the same number of channels as the source only because this source is mono. For a stereo source, add `channels=2` to `Audio.silence`.
 
-## Harsh but organized
+## Structure
 
-Clipping is a simple example of a useful principle. It makes a sound rougher, but it treats equal inputs equally. If the input repeats every bar, the clipped output repeats every bar too. You add harshness without adding disorder. [Page 14](14-harsh-but-organized.md) develops this idea, and uses a smoother kind of clipping.
+Clipping is a simple example of a useful principle. It makes a sound rougher, but it treats equal inputs equally. If the input repeats every bar, the clipped output repeats every bar too. You add harshness without adding disorder. [Page 14](14-structure.md) develops this idea, and uses a smoother kind of clipping.
 
 ## References
 

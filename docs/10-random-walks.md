@@ -109,7 +109,7 @@ print("drive goes from", knob.min(), "to", knob.max())
 
 The notes and their timing do not change. Only the roughness moves.
 
-## Harsh but organized
+## Structure
 
 - Use a walk to move **one setting of an organized sound**. This is the clearest case of randomness as a process and not as the sound itself.
 - **Hold the value for a musical length.** Take one value per beat or per bar, with `np.repeat`, to get stepped changes that agree with the rhythm.

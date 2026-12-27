@@ -28,7 +28,7 @@ This guide explains every feature of `ession` in two ways at once: as a tool for
 **Putting it together.**
 
 13. [Working with recordings](13-working-with-recordings.md): the command-line scripts, and placing clips on a beat grid.
-14. [Harsh but organized](14-harsh-but-organized.md): how to combine the parts into rough music with a clear structure, with a complete example.
+14. [Structure](14-structure.md): how to combine the parts into rough music with a clear order, with a complete example.
 15. [The loop lab](15-loop-lab.md): from one recording to finished breakbeat and techno loops with one command.
 16. [The loop lab page](16-loop-lab-page.md): make loops from a recording, listen to them and keep the best ones, all in the browser.
 
@@ -40,17 +40,17 @@ If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 
 | --- | --- |
 | get finished loops from one recording | [15](15-loop-lab.md) |
 | get finished loops from a recording without writing code | [16](16-loop-lab-page.md) |
-| cut up a drum loop and reorder it | [13](13-working-with-recordings.md), [14](14-harsh-but-organized.md) |
+| cut up a drum loop and reorder it | [13](13-working-with-recordings.md), [14](14-structure.md) |
 | get a rhythm from two numbers | [4](04-euclidean-rhythms.md) |
 | turn a recording into a background texture | [5](05-grain-clouds.md) |
 | get variations of a riff that I like | [6](06-markov-chains.md), [7](07-tone-graphs.md) |
 | move a setting slowly, as a hand on a knob would | [10](10-random-walks.md) |
-| let a loop break up and recover | [12](12-chaos.md), [14](14-harsh-but-organized.md) |
+| let a loop break up and recover | [12](12-chaos.md), [14](14-structure.md) |
 | make a rough bass tone | [2](02-oscillators-and-envelopes.md), [11](11-cellular-automata.md), [12](12-chaos.md) |
 
 ## How the pages are organized
 
-Each generator page explains the idea in plain words, why a musician would use it, the mathematics, what the code does, a complete example, and how to use it for harsh but organized music. Each limitation is marked in bold next to the statement that it applies to.
+Each generator page explains the idea in plain words, why a musician would use it, the mathematics, what the code does, a complete example, and how to use it to give music a clear structure. Each limitation is marked in bold next to the statement that it applies to.
 
 The formulas describe what the code does. Where the code differs from the usual textbook definition, the page says so. Numbers introduced with "I measured" or "I checked" come from running the library while this guide was written.
 

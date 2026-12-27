@@ -1,6 +1,6 @@
 # 15. The loop lab
 
-Previous: [Harsh but organized](14-harsh-but-organized.md) · [Index](README.md) · Next: [The loop lab page](16-loop-lab-page.md)
+Previous: [Structure](14-structure.md) · [Index](README.md) · Next: [The loop lab page](16-loop-lab-page.md)
 
 ## The idea
 
@@ -98,7 +98,7 @@ The first bar is unchanged and the middle bar changes most. With probability $D_
 
 $$d_b = d + 0.6 D_b (1 - d).$$
 
-**Limitation:** the last bar is not completely calm. With 8 bars it has $D_b = 0.15 D$. The complete piece on [page 14](14-harsh-but-organized.md#a-control-for-disorder) divides by $B - 1$, so its last bar is exactly the original.
+**Limitation:** the last bar is not completely calm. With 8 bars it has $D_b = 0.15 D$. The complete piece on [page 14](14-structure.md#a-control-for-disorder) divides by $B - 1$, so its last bar is exactly the original.
 
 ## The mathematics of the sounds
 
@@ -192,7 +192,7 @@ write_loops(loops, "audio/docs/15_loops", analysis, settings, source_name="examp
 
 The supplied file is a plain synthetic melody without low or high hits, so most of the drums are filtered notes. A recording of drums, machines or metal gives much better material.
 
-## Harsh but organized
+## Structure
 
 - **Raise the destruction, keep the density low.** Few hits with much distortion sound heavy. Many hits with much distortion run together.
 - **Layer across variations.** Use the low layer of one variation with the texture of another. They share a tempo, a root and a source, so they fit.

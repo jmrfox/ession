@@ -91,7 +91,7 @@ audio.write("audio/docs/02_waveforms.wav")
 
 `tanh` (the hyperbolic tangent) is a smooth curve that passes small values almost unchanged and presses large values towards $-1$ or $+1$. Used this way it is a gentle form of clipping.
 
-## Harsh but organized
+## Structure
 
 The function `driven` repeats every $2 \pi$, so its output has only true harmonics of $f$, apart from aliasing. However strongly you distort it, it stays a pitched tone. That is the difference between a harsh tone and noise: the harsh tone has a dense spectrum, but the spectrum is ordered.
 

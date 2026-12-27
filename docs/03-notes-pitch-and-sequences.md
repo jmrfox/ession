@@ -93,7 +93,7 @@ audio.normalize(0.9).write("audio/docs/03_bass.wav")
 
 The pulse of the drone's second harmonic is twice as fast, that of the third is three times as fast, and so on. All of these are whole-number multiples of the beat, so the drone's movement stays locked to the riff.
 
-## Harsh but organized
+## Structure
 
 - Use few pitches. The riff above has three, and two of them (E to F, a semitone, and E to B flat, six semitones) are dissonant. Dissonance gives tension, and repetition gives order.
 - Keep the note list fixed and change only the sound from bar to bar, for example by giving each bar an `Oscillator` with a different waveform.

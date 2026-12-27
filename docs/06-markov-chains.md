@@ -93,10 +93,10 @@ for bar, tau in enumerate([0.2, 0.7, 1.5, 0.2]):
 Audio.concatenate(*bars).normalize(0.9).write("audio/docs/06_markov.wav")
 ```
 
-## Harsh but organized
+## Structure
 
 - **Start the matrix from a cycle.** Write a fixed riff as a chain in which each state has one certain successor. Its entropy is 0. Then move a little probability to other states. You get your riff with occasional surprises.
-- **Use drum patterns or slices as states.** `states` can hold any values if you use only `walk`, and not `generate_notes`. For example, let the states be the numbers of the slices of a drum break. [Page 14](14-harsh-but-organized.md) shows how to put chosen slices back on the beat grid.
+- **Use drum patterns or slices as states.** `states` can hold any values if you use only `walk`, and not `generate_notes`. For example, let the states be the numbers of the slices of a drum break. [Page 14](14-structure.md) shows how to put chosen slices back on the beat grid.
 - **Move the temperature slowly.** One rise and fall over 16 bars is a process that a listener can follow. A constantly high temperature is only disorder.
 
 ## References

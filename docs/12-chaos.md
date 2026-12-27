@@ -132,7 +132,7 @@ Audio(np.concatenate(pieces), source.sample_rate).write("audio/docs/12_steps.wav
 
 The code calculates one step at a time in Python, so long Lorenz sounds take a few seconds to compute.
 
-## Harsh but organized
+## Structure
 
 - **Travel through $r$.** The list in the example goes from 2 repeating slices to 4, then to chaos, and then back. The listener hears a loop break up and recover.
 - **Stay near the edge.** Values of $r$ just above 3.57, and just below 3.828, give patterns that almost repeat. These are often more interesting than full chaos at $r = 4$.

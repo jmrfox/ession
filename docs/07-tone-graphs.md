@@ -102,7 +102,7 @@ Audio.concatenate(riff.render(repeat=7), fill).normalize(0.9).write(
 )
 ```
 
-## Harsh but organized
+## Structure
 
 - Put the dissonant intervals into the map on purpose, for example E to F and E to B flat, and leave out the moves that you do not want. A random walk can then never play a wrong note, only a surprising one.
 - Use an Eulerian loop as the fixed riff and a random walk on the same graph as its variation. Both use the same moves, so they sound related.

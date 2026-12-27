@@ -118,7 +118,7 @@ for offset in range(3):
     print(offset, "".join("x" if s else "." for s in steps))
 ```
 
-## Harsh but organized
+## Structure
 
 - **Rule choice is the control for order.** Rules 54 and 90 give structure that you can hear. Rule 30 is close to coin tossing, so use it for a pattern that you then repeat, not for a long stream.
 - **Freeze a rhythm.** Take 16 steps from a rule and loop them. Neighbouring cells are related through the rule, so they give patterns for several instruments that belong together.

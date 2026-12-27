@@ -97,7 +97,7 @@ kick = EuclideanRhythm(4, 16).generate_audio(
 Audio.mix(kick, top, levels=[1.0, 0.25]).normalize(0.9).write("audio/docs/08_thue_morse.wav")
 ```
 
-## Harsh but organized
+## Structure
 
 - An L-system is the opposite of noise: a few characters describe a long piece. That makes it a good source of order for rough sounds.
 - Use the text itself as a plan. Let each character of a short expansion stand for a whole bar, for example `F` for the full loop and `.` for a stripped version. The arrangement then has the same structure as the rhythm.
