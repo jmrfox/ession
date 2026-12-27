@@ -203,7 +203,10 @@ def gen_ca(
     kernel_size = int(sr * 0.005)
     if kernel_size > 1:
         kernel = np.ones(kernel_size) / kernel_size
-        gate = np.convolve(gate, kernel, mode="same")
+        # Keep exactly n samples, also when the output is shorter than
+        # the smoothing (numpy's mode="same" would return more).
+        first_kept = (kernel_size - 1) // 2
+        gate = np.convolve(gate, kernel)[first_kept : first_kept + n]
 
     data = _tile_to_length(src.data, n)
     data = data * gate[:, np.newaxis]

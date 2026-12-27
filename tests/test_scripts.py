@@ -80,6 +80,18 @@ def test_brownian_volume_does_not_stick(script):
         assert np.mean((volume < 0.01) | (volume > 0.99)) < 0.25
 
 
+@pytest.mark.parametrize("n", [1, 100, 109, 110, 111, 500])
+def test_ca_keeps_very_short_lengths(script, n):
+    """The smoothing is 110 samples long at this rate."""
+    out = script.gen_ca(Audio(np.ones(RATE), RATE), (n + 0.5) / RATE, 1)
+    assert len(out) == n
+
+
+def test_ca_gate_switches_without_clicks(script):
+    gate = script.gen_ca(Audio(np.ones(RATE), RATE), 4.0, 1).data[:, 0]
+    assert np.abs(np.diff(gate)).max() < 0.02  # a hard switch would be 0.95
+
+
 @pytest.mark.parametrize("tempo", [120, 150])
 def test_ca_gate_switches_whole_steps_on_and_off(script, tempo):
     flat = Audio(np.ones(RATE), RATE)
@@ -113,6 +125,19 @@ def test_logistic_changes_speed_in_steps_and_adds_no_noise(script):
     assert len(set(np.round(pitches))) > 4
 
 
+def test_logistic_reads_between_samples(script):
+    """Rounding the reading position to whole samples would add noise."""
+    ramp = Audio(np.linspace(0, 1, 4 * RATE), RATE)  # longer than is ever read
+    out = script.gen_logistic(ramp, 1.0, 3).data[:, 0]
+    step = RATE / 8
+    slopes = set()
+    for i in range(8):
+        moves = np.diff(out[int(i * step) + 2 : int((i + 1) * step) - 2])
+        np.testing.assert_allclose(moves, moves[0], rtol=1e-6)
+        slopes.add(round(moves[0] * 1e9))
+    assert len(slopes) > 2  # the speed did change
+
+
 def test_seeds_give_different_speeds_from_the_start(script):
     a, b = (script.gen_logistic(tone(), 0.5, s).data for s in (1, 2))
     assert not np.allclose(a, b)
@@ -124,6 +149,10 @@ def test_command_writes_files_with_the_source_bit_depth(script, tmp_path):
     written = sorted((tmp_path / "out").iterdir())
     assert [p.name for p in written] == ["in_ca_gate.wav", "in_logistic_speed.wav"]
     assert all(Audio.read(p).bit_depth == 24 for p in written)
+    # The tempo on the command line reaches both methods.
+    for path, method in zip(written, (script.gen_ca, script.gen_logistic)):
+        expected = method(Audio.read(source), 0.5, 42, tempo=140).data
+        np.testing.assert_allclose(Audio.read(path).data, expected, atol=1e-6)
 
 
 def test_empty_files_are_explained(script, tmp_path, monkeypatch):
