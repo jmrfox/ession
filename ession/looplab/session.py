@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import soundfile as sf
 from matplotlib.figure import Figure
 
 from ession.audio import Audio
@@ -97,7 +98,19 @@ def load_source(path: str | Path) -> Source:
         raise ValueError(f"There is no file {path}")
     if path.suffix.lower().lstrip(".") not in Audio.FORMATS:
         raise ValueError("Use a WAV, FLAC or MP3 file.")
-    audio = Audio.read(path)
+    try:
+        channels = sf.info(path).channels
+        if channels > 2:
+            raise ValueError(
+                f"{path.name} has {channels} channels. Only mono (1) and stereo (2) "
+                "files can be used, so mix it down to stereo first."
+            )
+        audio = Audio.read(path)
+    except sf.LibsndfileError as err:
+        raise ValueError(
+            f"{path.name} could not be read as sound. It may be damaged, or be "
+            "another kind of file with a sound file's name."
+        ) from err
     return Source(path, audio, analyze(audio))
 
 
@@ -198,6 +211,26 @@ def save_favourite(favourite: Favourite, destination: Path) -> Path:
         shutil.rmtree(folder, ignore_errors=True)  # only the folder made above
         raise
     return folder
+
+
+def save_favourites(
+    marks: dict[str, Favourite], ticked: list[str], destination: Path
+) -> tuple[list[Path], dict[str, Favourite], str]:
+    """Save the ticked favourites and take them out of ``marks``.
+
+    Returns the new folders, the favourites that are still to be saved,
+    and the reason why saving stopped early (empty if it did not). What
+    was saved before a problem is not offered again, so that trying again
+    does not save it twice.
+    """
+    saved, left = [], dict(marks)
+    for label in ticked:
+        try:
+            saved.append(save_favourite(marks[label], destination))
+        except OSError as err:
+            return saved, left, f"{label} could not be saved: {err}"
+        del left[label]
+    return saved, left, ""
 
 
 def favourites_folder(text: str) -> Path:
