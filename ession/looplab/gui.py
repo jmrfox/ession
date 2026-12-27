@@ -46,6 +46,11 @@ LAUNCH = {
 }
 """How the page is served: to this computer only, with no public link."""
 
+# Steps with the same queue name run one after another, in the order of the
+# clicks, so that quick clicks cannot undo each other.
+FAVOURITES_QUEUE = {"concurrency_id": "favourites", "concurrency_limit": 1}
+SOURCE_QUEUE = {"concurrency_id": "source", "concurrency_limit": 1}
+
 PLAYER_NAMES = {"mix": "Mix", "low": "Low", "perc": "Percussion", "texture": "Texture"}
 
 HEAD = """<script>
@@ -112,7 +117,21 @@ def explained():
 def build_page(work: Path) -> gr.Blocks:
     """The page. Everything it makes before saving goes into ``work``."""
 
+    def closed(message):
+        """The page without a source, so that an earlier one is not used by mistake."""
+        return None, 0, message, None, ""
+
     def open_source(path, loop_tempo):
+        yield closed("**Opening the file.** A long recording can take half a minute.")
+        try:
+            opened = read_source(path, loop_tempo)
+        except gr.Error as err:
+            # A raised error would cover this explanation with error labels.
+            gr.Warning(html.escape(err.message), title="The file could not be opened")
+            opened = closed(f"**The file could not be opened.** {err.message}")
+        yield opened
+
+    def read_source(path, loop_tempo):
         with explained():
             source = session.load_source(path)
             # The browser may only read files in the work folder, so the
@@ -131,7 +150,7 @@ def build_page(work: Path) -> gr.Blocks:
     def open_typed(text, loop_tempo):
         with explained():
             path = session.typed_path(text)
-        return open_source(path, loop_tempo)
+        yield from open_source(path, loop_tempo)
 
     def show_tempo(source, tempo, loop_tempo):
         if source is None:
@@ -145,31 +164,42 @@ def build_page(work: Path) -> gr.Blocks:
         try:
             with explained():
                 if source is None:
-                    raise ValueError("Choose a sound file first.")
+                    raise ValueError("Open a sound file first, and wait until it is shown.")
                 settings = session.loop_settings(*controls)
                 loops = session.make_set(source, settings, fmt, work, tempo)
         except gr.Error:
             yield gr.skip(), ""
             raise
-        yield loops, f"Set {loops.number}, made from {source.name} with seed {settings.seed}."
+        yield loops, ""
 
-    def save(marks, chosen, folder):
+    # The marks and ticks are kept here and not read from the browser, which
+    # may not yet show the result of the previous click.
+    def tick(ticked, event: gr.SelectData):
+        ticked = [label for label in ticked if label != event.value]
+        if event.selected:
+            ticked.append(event.value)
+        return ticked, gr.update(value=ticked)
+
+    def save(marks, ticked, folder):
         with explained():
-            if not chosen:
-                raise ValueError("Mark at least one variation as a favourite first.")
+            ticked = [label for label in ticked if label in marks]
+            if not ticked:
+                raise ValueError("Mark or tick at least one favourite first.")
             destination = session.favourites_folder(folder)
-            saved = []
-            marks = dict(marks)
-            for label in chosen:
-                saved.append(session.save_favourite(marks[label], destination))
-                del marks[label]
-        report = "Saved:\n\n" + "\n".join(f"- `{path}`" for path in saved)
-        return marks, gr.update(choices=list(marks), value=list(marks)), report
+            saved, marks, problem = session.save_favourites(marks, ticked, destination)
+        parts = []
+        if saved:
+            parts.append("Saved:\n\n" + "\n".join(f"- `{path}`" for path in saved))
+        if problem:
+            parts.append(f"**Not everything was saved.** {problem}")
+        ticked = [label for label in ticked if label in marks]
+        return marks, ticked, gr.update(choices=list(marks), value=ticked), "\n\n".join(parts)
 
     with gr.Blocks(title="Loop lab", analytics_enabled=False, fill_width=True) as page:
         source_state = gr.State(None)
         set_state = gr.State(None)
         marks_state = gr.State({})
+        ticked_state = gr.State([])
         gr.Markdown("# Loop lab\nTurn one recording into loops to layer in Audacity.")
         with gr.Row():
             with gr.Column(scale=1, min_width=340):
@@ -226,7 +256,8 @@ def build_page(work: Path) -> gr.Blocks:
                 source_player = gr.HTML()
                 gr.Markdown("## 3. Favourites")
                 chosen = gr.CheckboxGroup(
-                    [], label="Marked favourites",
+                    # Gradio would lock the ticks, because no step reads them directly.
+                    [], label="Marked favourites", interactive=True,
                     info="These stay here when you make new variations. Ticked ones are saved.",
                 )
                 with gr.Row(equal_height=True):
@@ -246,6 +277,10 @@ def build_page(work: Path) -> gr.Blocks:
                 def show_set(loops):
                     if loops is None:
                         return
+                    gr.Markdown(
+                        f"Set {loops.number}, made from {loops.summary['source']} "
+                        f"with seed {loops.summary['settings']['seed']}."
+                    )
                     for note in loops.summary["notes"]:
                         gr.Markdown(note)
                     for entry in loops.summary["variations"]:
@@ -260,23 +295,37 @@ def build_page(work: Path) -> gr.Blocks:
                             ticked = [*(t for t in ticked if t != label), label]
                             return (
                                 marks,
+                                ticked,
                                 gr.update(choices=list(marks), value=ticked),
                                 "★ Marked as favourite",
                             )
 
                         mark_button.click(
-                            mark, [marks_state, chosen], [marks_state, chosen, mark_button],
-                            show_progress="hidden",
+                            mark, [marks_state, ticked_state],
+                            [marks_state, ticked_state, chosen, mark_button],
+                            show_progress="hidden", **FAVOURITES_QUEUE,
                         )
 
         shown = [source_state, source_tempo, info, plot, source_player]
-        upload.upload(open_source, [upload, loop_tempo], shown)
-        gr.on([open_button.click, typed.submit], open_typed, [typed, loop_tempo], shown)
+        upload.upload(open_source, [upload, loop_tempo], shown, **SOURCE_QUEUE)
+        upload.clear(
+            lambda: closed("Choose a sound file to begin."), None, shown, **SOURCE_QUEUE
+        )
+        gr.on(
+            [open_button.click, typed.submit], open_typed, [typed, loop_tempo], shown,
+            **SOURCE_QUEUE,
+        )
+        # Only the way that was used last keeps showing a file.
+        upload.upload(lambda: "", None, typed, show_progress="hidden")
+        gr.on(
+            [open_button.click, typed.submit], lambda: None, None, upload,
+            show_progress="hidden",
+        )
         for field in (source_tempo, loop_tempo):
             gr.on(
                 [field.submit, field.blur], show_tempo,
                 [source_state, source_tempo, loop_tempo], [info, plot],
-                show_progress="hidden",
+                show_progress="hidden", **SOURCE_QUEUE,
             )
         controls = [
             source_state, source_tempo, fmt,
@@ -287,7 +336,12 @@ def build_page(work: Path) -> gr.Blocks:
             lambda number: int(number or 0) + 1, seed, seed, show_progress="hidden"
         ).then(make, controls, [set_state, status], show_progress="hidden")
         save_button.click(
-            save, [marks_state, chosen, folder], [marks_state, chosen, report]
+            save, [marks_state, ticked_state, folder],
+            [marks_state, ticked_state, chosen, report], **FAVOURITES_QUEUE,
+        )
+        chosen.select(
+            tick, ticked_state, [ticked_state, chosen], show_progress="hidden",
+            trigger_mode="multiple", **FAVOURITES_QUEUE,
         )
     return page
 

@@ -14,11 +14,11 @@ uv run scripts/loop_lab_gui.py
 
 Your browser opens the page. If it does not, copy the address that the terminal shows, which starts with `http://127.0.0.1`. To stop, press Ctrl+C in the terminal. The loops that you did not save are then deleted. **Limitation:** if you close the terminal window instead, those files can stay behind in your computer's temporary folder, in a folder whose name starts with `ession_loop_lab_`. You can delete it.
 
-The address 127.0.0.1 always means "this computer", so other computers cannot open the page. No public link is made, and the reporting of usage to the makers of Gradio (the library that draws the page) is switched off.
+The address 127.0.0.1 always means "this computer", so other computers cannot open the page. No public link is made, and the reporting of usage to the makers of Gradio (the library that draws the page) is switched off. Gradio's own list of earlier uses is switched off too.
 
 ## 1. Choose a source
 
-Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open this path**. Your file is only read, never changed.
+Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open this path**. Your file is only read, never changed. If a file cannot be opened, the page says why and closes the recording that was open before, so that you do not make loops from the wrong one.
 
 The page then shows:
 
@@ -57,7 +57,7 @@ Press **Mark as favourite** below a variation that you like. It is added to the 
 
 Press **Save favourites** to save every ticked variation in the list. Untick one to leave it out. The default folder is `audio/favourites/` in the project, which git ignores. You can type another folder, and it is created if it does not exist.
 
-Each favourite gets a new folder of its own, named after the recording, style, tempo, seed and variation. If that name is already used, a number is added, so nothing is overwritten. The folder holds:
+Each favourite gets a new folder of its own, named after the recording, style, tempo, seed and variation. If that name is already used, a number is added, so nothing is overwritten. If a save stops early, for example because the disk is full, the page lists what was saved and keeps the rest in the list. The folder holds:
 
 - the mix and the three layers, which are the same files that you heard;
 - `loops.json`, a text file with every setting and the exact tempo;

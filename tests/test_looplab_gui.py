@@ -10,6 +10,7 @@ from dataclasses import replace
 import httpx
 import numpy as np
 import pytest
+import soundfile as sf
 from test_looplab import SR, drone, drum_loop
 
 from ession import Audio
@@ -58,6 +59,17 @@ def test_load_source_explains_bad_files(tmp_path):
     other.write_text("hello")
     with pytest.raises(ValueError, match="WAV, FLAC or MP3"):
         session.load_source(other)
+
+
+def test_load_source_explains_damaged_and_surround_files(tmp_path):
+    damaged = tmp_path / "damaged.wav"
+    damaged.write_bytes(b"this is not sound" * 50)
+    with pytest.raises(ValueError, match="damaged.wav could not be read as sound"):
+        session.load_source(damaged)
+    surround = tmp_path / "surround.wav"
+    sf.write(surround, np.zeros((SR, 6)), SR)
+    with pytest.raises(ValueError, match="surround.wav has 6 channels"):
+        session.load_source(surround)
 
 
 def test_tempo_as_shown_keeps_the_estimate(source):
@@ -148,6 +160,22 @@ def test_failed_save_leaves_no_half_folder(loops, tmp_path):
     assert list((tmp_path / "keep").iterdir()) == []
 
 
+def test_a_save_that_stops_halfway_does_not_save_twice(loops, tmp_path):
+    entry = loops.summary["variations"][0]
+    broken = replace(loops, folder=tmp_path / "gone")
+    marks = {
+        "good": Favourite(loops, entry),
+        "broken": Favourite(broken, entry),
+        "not ticked": Favourite(loops, entry),
+    }
+    saved, left, problem = session.save_favourites(marks, ["good", "broken"], tmp_path / "keep")
+    assert [p for p in (tmp_path / "keep").iterdir()] == saved
+    assert len(saved) == 1
+    assert list(left) == ["broken", "not ticked"]
+    assert problem.startswith("broken could not be saved")
+    assert len(marks) == 3  # the caller's own list is unchanged
+
+
 def test_favourites_folder(tmp_path):
     assert session.favourites_folder(" ") == session.DEFAULT_FAVOURITES
     assert session.favourites_folder(str(tmp_path)) == tmp_path
@@ -187,7 +215,29 @@ def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
         mix = loops.folder / loops.summary["variations"][0]["files"]["mix"]
         files = f"{address}gradio_api/file="
         assert httpx.get(address).status_code == 200
+        # Gradio's list of earlier uses must be off.
+        assert page.run_history is False
         assert httpx.get(files + mix.as_posix()).content == mix.read_bytes()
         assert httpx.get(files + drum_file.as_posix()).status_code == 403
     finally:
         page.close()
+
+
+def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path):
+    page = gui.build_page(tmp_path)
+    open_typed = next(f.fn for f in page.fns.values() if f.name == "open_typed")
+    *_, opened = open_typed(str(drum_file), 0)
+    assert opened[0].name == drum_file.name
+    steps = list(open_typed(str(tmp_path / "missing.wav"), 0))
+    assert all(step[0] is None for step in steps)
+    assert "could not be opened" in steps[-1][2]
+    assert "no file" in steps[-1][2]
+
+
+def test_favourite_steps_wait_for_each_other(tmp_path):
+    page = gui.build_page(tmp_path)
+    queues = {f.name: (f.concurrency_id, f.concurrency_limit) for f in page.fns.values()}
+    assert queues["save"] == queues["tick"] == ("favourites", 1)
+    assert queues["open_source"] == queues["open_typed"] == ("source", 1)
+    ticks = next(b for b in page.blocks.values() if isinstance(b, gui.gr.CheckboxGroup))
+    assert ticks.interactive is True  # otherwise nothing can be unticked
