@@ -26,7 +26,7 @@ from ession.looplab import (
     write_loops,
 )
 from ession.looplab.analysis import classify
-from ession.looplab.cli import main
+from ession.looplab.autokit_cli import main
 from ession.looplab.effects import place, process_loop
 from ession.looplab.patterns import plan_pattern
 from ession.looplab.render import FLATNESS_WARNING, PEAK, spectral_flatness

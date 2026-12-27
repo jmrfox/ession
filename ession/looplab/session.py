@@ -18,6 +18,7 @@ import json
 import re
 import shutil
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import numpy as np
@@ -26,9 +27,13 @@ from matplotlib.figure import Figure
 
 from ession.audio import Audio
 from ession.looplab.analysis import SourceAnalysis, analyze, with_tempo
-from ession.looplab.cli import default_out_dir, fit_mp3
+from ession.looplab.autokit_cli import default_out_dir, fit_mp3
+from ession.looplab.cutting import Material, PieceSet, prepare
 from ession.looplab.output import render_page, write_loops
+from ession.looplab.pitch_track import note_name
 from ession.looplab.render import LoopSettings, make_loops, style_tempo
+from ession.looplab.slice_output import credit_of, render_slices_page, write_slices
+from ession.looplab.slicer import SliceSettings, cut_for, key_remark, make_slices
 
 PROJECT = Path(__file__).resolve().parents[2]
 """The project folder. Typed paths that are not complete start here."""
@@ -42,11 +47,15 @@ BAND_COLOURS = {"low": "#257de0", "mid": "#f47230", "high": "#00b894"}
 
 @dataclass
 class Source:
-    """A sound file that has been read and analysed."""
+    """A sound file that has been read."""
 
     path: Path
     audio: Audio
-    analysis: SourceAnalysis
+
+    @cached_property
+    def analysis(self) -> SourceAnalysis:
+        """The analysis for the auto kit, made when it is first needed."""
+        return analyze(self.audio)
 
     @property
     def name(self) -> str:
@@ -92,7 +101,7 @@ def typed_path(text: str) -> Path:
 
 
 def load_source(path: str | Path) -> Source:
-    """Read and analyse a sound file. The file itself is never changed."""
+    """Read a sound file. The file itself is never changed."""
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"There is no file {path}")
@@ -111,7 +120,7 @@ def load_source(path: str | Path) -> Source:
             f"{path.name} could not be read as sound. It may be damaged, or be "
             "another kind of file with a sound file's name."
         ) from err
-    return Source(path, audio, analyze(audio))
+    return Source(path, audio)
 
 
 def corrected(source: Source, tempo: float | None) -> SourceAnalysis:
@@ -163,7 +172,7 @@ def make_set(
             # The analysis holds sample positions, so a source at a new
             # sample rate is analysed again. The first tempo is kept.
             shown = source_tempo or source.analysis.tempo
-            source = Source(source.path, audio, analyze(audio))
+            source = Source(source.path, audio)
             source_tempo = shown
     analysis = corrected(source, source_tempo)
     variations = make_loops(analysis, settings)
@@ -206,7 +215,8 @@ def save_favourite(favourite: Favourite, destination: Path) -> Path:
             shutil.copy2(favourite.loops.folder / file, folder / file)
         own = {**summary, "variations": [entry]}
         (folder / "loops.json").write_text(json.dumps(own, indent=2), encoding="utf-8")
-        (folder / "index.html").write_text(render_page(own), encoding="utf-8")
+        page = render_slices_page if own.get("kind") == "slices" else render_page
+        (folder / "index.html").write_text(page(own), encoding="utf-8")
     except OSError:
         shutil.rmtree(folder, ignore_errors=True)  # only the folder made above
         raise
@@ -302,3 +312,98 @@ def draw_source(analysis: SourceAnalysis) -> Figure:
         ax.xaxis.label.set_color("#666666")
         ax.yaxis.label.set_color("#666666")
     return fig
+
+
+# ── The slicer ──────────────────────────────────────────────────
+
+
+def open_part(
+    source: Source, tempo: float | None, start: float | None, end: float | None
+) -> Material:
+    """The chosen part of a source. 0 or an empty field means "automatic"
+    for the tempo and "until the end" for ``end``."""
+    return prepare(source.audio, source.name, tempo or None, start or 0.0, end or None)
+
+
+def slice_settings(values: dict[str, object], excluded: tuple[int, ...] = ()) -> SliceSettings:
+    """Turn the values of the page's controls into checked settings."""
+    settings = SliceSettings(excluded=tuple(excluded))
+    for name, value in values.items():
+        if value is None:
+            if name not in ("tempo", "bars", "seed"):
+                raise ValueError(f"The field {name} is empty.")
+            value = 0
+        settings.set(name, value)
+    settings.validate()
+    return settings
+
+
+def same_cut(pieces: PieceSet | None, material: Material, settings: SliceSettings) -> bool:
+    """True if ``pieces`` is what these settings would cut."""
+    return (
+        pieces is not None and pieces.material is material and pieces.settings == settings.cut
+        and (settings.cut.method != "grains" or pieces.seed == settings.seed)
+    )
+
+
+def make_slice_set(
+    pieces: PieceSet, settings: SliceSettings, fmt: str, work: Path, preset: str = ""
+) -> LoopSet:
+    """Make a set of loops in a new folder inside ``work``."""
+    variations = make_slices(pieces, settings)
+    folder = new_folder(work, "set", always_number=True)
+    summary = write_slices(variations, folder, pieces, settings, fmt, preset)
+    return LoopSet(int(folder.name.rpartition("_")[2]), folder, summary)
+
+
+def write_preview(material: Material, work: Path) -> Path:
+    """Write the chosen part of the source for the browser to play.
+
+    The pieces are played from this file. It is a 16-bit WAV file at the
+    sample rate that is used, so that the cut points fit exactly.
+    """
+    path = new_folder(work, "source") / "part.wav"
+    return Audio(material.audio.data, material.sample_rate, 16).write(path)
+
+
+def piece_view(pieces: PieceSet, preview: Path, number: int) -> str:
+    """What the browser needs to draw and play the pieces, as JSON text."""
+    m, sr = pieces.material, pieces.material.sample_rate
+    beats = []
+    if m.tempo:
+        period = 60.0 / m.tempo * sr
+        beats = [round(b / sr, 5) for b in np.arange(m.first_beat % period, len(m.audio), period)]
+    return json.dumps({
+        "id": number,
+        "file": preview.as_posix(),
+        "rate": sr,
+        "seconds": m.audio.duration,
+        "fade": pieces.fade / sr,
+        "beats": beats if len(beats) <= 2000 else [],
+        "pieces": [
+            {
+                "start": round(p.start / sr, 6), "end": round(p.end / sr, 6),
+                "level": round(p.level_db, 1), "silent": p.silent, "whole": p.extra,
+                "pitch": None if p.pitch is None else note_name(p.pitch),
+                "measured": p.clarity is not None,
+            }
+            for p in pieces.pieces
+        ],
+    })
+
+
+def describe_pieces(pieces: PieceSet, settings: SliceSettings) -> str:
+    """What was read and cut, as Markdown text for the page."""
+    m = pieces.material
+    tempo = f"{m.tempo:.2f} BPM, {m.tempo_origin}" if m.tempo else "none found"
+    lines = [
+        f"**{m.name}**: {m.audio.duration:.2f} seconds, {m.sample_rate} samples per second. "
+        f"Tempo: {tempo}. The recording is cut into **{len(pieces)} pieces**."
+    ]
+    credit = credit_of(m.audio)
+    if credit:
+        lines.append(f"Credit in the file: {credit.get('comment') or credit['artist']}")
+    lines += [*m.notes, *pieces.notes]
+    if remark := key_remark(pieces, settings.treat):
+        lines.append(remark)
+    return "\n\n".join(lines)
