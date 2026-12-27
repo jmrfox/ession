@@ -52,3 +52,24 @@ def test_empty_sequence_renders_empty_audio():
 
 def test_repr():
     assert repr(Sequence([Note()], tempo=60)) == "Sequence(1 notes, 60 BPM, 1.00s)"
+
+
+@pytest.mark.parametrize("tempo", [97, 120, 130, 174.3])
+def test_rounding_does_not_add_up(tempo):
+    """Each note used to lose up to one sample, so loops ran early."""
+    rate = 44100
+    flat = Oscillator(lambda p: np.ones_like(p), attack=0, release=0)
+    notes = [Note(100, 0.25), rest(0.25)] * 8
+    audio = Sequence(notes, tempo=tempo, oscillator=flat).render(30, sample_rate=rate)
+    step = 60 / tempo / 4 * rate
+    assert abs(len(audio) - 30 * 16 * step) <= 0.5
+    starts = np.flatnonzero(np.diff(audio.data[:, 0], prepend=0) > 0)
+    exact = np.arange(30 * 8) * 2 * step
+    assert len(starts) == len(exact)
+    assert np.abs(starts - exact).max() <= 0.5 + 1e-6
+
+
+def test_layers_with_different_note_lengths_have_equal_length():
+    fast = Sequence([Note("A4", 0.25)] * 64, tempo=130).render()
+    slow = Sequence([Note("A2", 16)], tempo=130).render()
+    assert len(fast) == len(slow)

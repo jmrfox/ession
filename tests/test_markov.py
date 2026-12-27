@@ -81,3 +81,14 @@ def test_generate_audio_length_matches_tempo():
 
 def test_repr():
     assert repr(MarkovChain.uniform([1, 2, 3])) == "MarkovChain(3 states)"
+
+
+@pytest.mark.parametrize("bad", [-0.5, float("nan"), float("inf")])
+def test_negative_and_non_finite_weights_are_refused(bad):
+    with pytest.raises(ValueError, match="zero or more"):
+        MarkovChain(["A", "B"], [[1.5, bad], [1, 1]])
+
+
+def test_empty_states_are_refused():
+    with pytest.raises(ValueError, match="states must not be empty"):
+        MarkovChain([], [])

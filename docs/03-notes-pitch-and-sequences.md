@@ -44,13 +44,15 @@ At a tempo of $T$ beats per minute, one beat lasts $60/T$ seconds. A note of $d$
 
 ### Timing and loop length
 
-`Sequence.render` rounds each note down to a whole number of samples and then joins the notes. The length of a rendered sequence is
+A note can start only on a whole sample, but its exact time is usually between two samples. `Sequence.render` counts the beats from the start of the whole result and rounds each start to the nearest sample. Note $i$ (counting from 0) starts at sample
 
-$$N = \sum_i \left\lfloor \frac{60 d_i}{T} f_s \right\rfloor,$$
+$$n_i = \mathrm{round}\left(\frac{60 f_s}{T} \sum_{j \lt i} d_j\right),$$
 
-which is less than or equal to the exact length. **Limitation:** each note can lose up to one sample, and the losses add up. For example, 64 sixteenth notes at 130 beats per minute come out 30 samples (0.7 milliseconds) short. You will not hear that once, but if you repeat the loop 30 times next to an exact 130 beats-per-minute grid in another program, it ends about 20 milliseconds early.
+and lasts until note $i + 1$ starts. Every start is therefore at most half a sample from its exact time, and the errors never add up. Equal notes can differ in length by one sample. The length of the whole result is the exact length, rounded in the same way. This also holds with `render(repeat=30)`, because the repeats are counted as one long sequence.
 
-There is no loss when a sixteenth note is a whole number of samples. At 44,100 samples per second, this is true for these whole-number tempos between 80 and 220:
+**Limitation:** a file holds a whole number of samples, so if another program repeats the file, the rounding of its *total* length does add up, by at most half a sample per repeat. For example, 64 sixteenth notes at 130 beats per minute should last 325,661.54 samples and are written as 325,662. After 30 repeats in another program, that is 14 samples (0.3 milliseconds) late.
+
+There is no rounding at all when a sixteenth note is a whole number of samples. At 44,100 samples per second, this is true for these whole-number tempos between 80 and 220:
 
 > 84, 90, 98, 100, 105, 108, 125, 126, 135, 140, 147, 150, 175, 180, 189, 196, 210
 
@@ -61,8 +63,8 @@ Notably, 120 is not in the list (its sixteenth note is 5512.5 samples). For brea
 ## What the code does
 
 - Notes follow each other without a gap and never overlap. For chords or layers, render several sequences and combine them with `Audio.mix`.
-- The phase of the wave starts again at zero for every note, so two equal notes give exactly equal samples.
-- `Note(None)` and `Note(0)` are rests. `rest(2)` is a shorter way to write a rest of 2 beats. **Limitation:** the function `parse_pitch` also describes rests, but it accepts only 0; `parse_pitch(None)` raises an error. `Note` deals with `None` correctly itself.
+- The phase of the wave starts again at zero for every note, so two equal notes give equal samples, except that one of them can be a sample longer (see above).
+- `Note(None)` and `Note(0)` are rests. `rest(2)` is a shorter way to write a rest of 2 beats. The function `parse_pitch` gives 0 for both.
 - `render(repeat=4)` plays the list four times. A `repeat` of 0 or less plays it once.
 - **Limitation:** a sequence plays tones made by an `Oscillator`. It cannot play clips from a recording. [Page 13](13-working-with-recordings.md) shows how to place clips on a beat grid.
 

@@ -19,7 +19,8 @@ Examples (run from the repository folder):
         --position 0.3 0.4 --density 120 --pan -1 1 --seed 7
 
 The same --seed with the same settings and input file always writes
-the same output.
+the same output. The output may not be the input file itself, but any
+other existing file with the output's name is replaced.
 """
 
 import argparse
@@ -123,6 +124,11 @@ def main(argv: list[str] | None = None) -> Path:
 
 
 def _make_cloud(args: argparse.Namespace) -> Path:
+    if args.output.exists() and args.input.exists() and args.output.samefile(args.input):
+        raise ValueError(
+            f"the output {args.output} is the input file itself, which would "
+            "be overwritten; choose another output name"
+        )
     source = Audio.read(args.input)
     cloud = GrainCloud(
         source,

@@ -1,8 +1,8 @@
-# 15. The loop lab page
+# 16. The loop lab page
 
-Previous: [Harsh but organized](14-harsh-but-organized.md) · [Index](README.md)
+Previous: [The loop lab](15-loop-lab.md) · [Index](README.md)
 
-The loop lab turns one recording into loops that you can layer in Audacity. This page explains how to use it in the browser. The [main README](../README.md#the-loop-lab-loops-to-layer-in-audacity) explains how the loops are made and how to use the same tool from the command line.
+The loop lab turns one recording into loops that you can layer in Audacity. This page explains how to use it in the browser. [Page 15](15-loop-lab.md) explains how the loops are made and how to use the same tool from the command line.
 
 ## Starting and stopping
 

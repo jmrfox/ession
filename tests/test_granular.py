@@ -315,6 +315,17 @@ def test_script_writes_repeatable_grain_cloud(tmp_path):
     assert 0.85 < np.max(np.abs(a.data)) <= 0.9 + 1e-4  # 16-bit rounding
 
 
+def test_script_refuses_to_overwrite_its_input(tmp_path):
+    script = load_script()
+    src = sine(440).write(tmp_path / "in.wav")
+    (tmp_path / "sub").mkdir()
+    before = src.read_bytes()
+    for same in (src, tmp_path / "sub" / ".." / "in.wav"):
+        with pytest.raises(SystemExit, match="overwritten"):
+            script.main([str(src), str(same), "--duration", "0.5"])
+    assert src.read_bytes() == before
+
+
 def test_script_rejects_three_numbers(tmp_path):
     script = load_script()
     with pytest.raises(SystemExit):

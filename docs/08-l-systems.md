@@ -26,7 +26,7 @@ The length of the text usually grows like $\lambda^t$, where $\lambda$ is the la
 
 As an example, take the rule `F` → `F+F-F`. Each round triples the number of `F` characters, so there are $3^t$ of them. Each replacement adds two signs, and the total length is $2 \cdot 3^t - 1$. After 12 rounds that is 1,062,881 characters.
 
-The code counts the characters before it builds each new text, and stops with an error if the length would pass one million. **Limitation:** `max_notes` does not prevent this error. It limits how much of the finished text is played, not how far the text grows. (The project's main README suggests otherwise.) The only remedy is to use fewer rounds.
+The code counts the characters before it builds each new text, and stops with an error if the length would pass one million. **Limitation:** `max_notes` does not prevent this error. It limits how much of the finished text is played, not how far the text grows. The only remedy is to use fewer rounds.
 
 ### From position to pitch
 

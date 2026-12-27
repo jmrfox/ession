@@ -66,17 +66,17 @@ This is close to the exact value when $\theta \Delta$ is small. The product $\th
 
 ## What the code does
 
-### `to_control`: choose your settings with care
+### `to_control`: a signal between two limits
 
-**Limitation of `OrnsteinUhlenbeck.to_control`:** its defaults, `theta=1.0` and `dt=1.0`, give $\theta \Delta = 1$. That is the "no memory" row of the table, so the default control signal is white noise and not a drift. Always set one of them. A clear way is to let `dt` be the time between control values in seconds, and `theta` be 1 divided by the length of a gesture in seconds.
+Both methods make a path $X_0, \dots, X_{N-1}$ and stretch it so that its lowest value is exactly `low` and its highest is exactly `high`:
 
-The method then stretches the result so that its lowest value is exactly `low` and its highest is exactly `high`. For this reason, `sigma` has no effect on the control signal when `x0` equals `mu`. Two signals of different lengths are stretched differently.
+$$\mathrm{low} + (\mathrm{high} - \mathrm{low}) \frac{X_n - \min X}{\max X - \min X}.$$
 
-**Limitation of `BrownianMotion.to_control`:** it squeezes the walk into the range with the **sigmoid** function,
+If all values are equal, the result is the middle of the range. **Limitation:** two signals of different lengths are stretched differently, and you cannot know the size of a movement before the whole signal is made.
 
-$$\mathrm{low} + (\mathrm{high} - \mathrm{low}) \frac{1}{1 + e^{-B_n}},$$
+**`OrnsteinUhlenbeck.to_control`** has the defaults `theta=1.0` and `dt=0.01`, so $\theta \Delta = 0.01$ and the signal remembers its past for about 100 values. A clear way to choose your own settings is to let `dt` be the time between control values in seconds, and `theta` be 1 divided by the length of a gesture in seconds. The defaults then mean 100 values per second and gestures of about one second. Because of the stretching, `sigma` has no effect on the control signal when `x0` equals `mu`. **Limitation:** the method `sample` has a different default, `dt=1.0`. With `theta=1.0` that is the "no memory" row of the table, so set `dt` when you call `sample` yourself.
 
-and it always uses $\Delta = 1$. Once $B_n$ is beyond about $\pm 5$, the output sticks to one end, as the figure shows. After $n$ steps the typical distance is $\sigma \sqrt{n}$, so choose the volatility to be about $1/\sqrt{n}$ or a few times that. For most purposes, OU is the better choice.
+**`BrownianMotion.to_control`** always uses $\Delta = 1$. Brownian motion looks alike at every scale, so the stretched signal wanders across the range in the same way whether it has a hundred values or a hundred thousand. A longer signal therefore moves more slowly from one value to the next. Without `drift`, `volatility` has no effect, because the stretching cancels it. With `drift`, the ratio of the two decides how much the signal resembles a straight ramp. **Limitation:** you cannot set the length of a gesture. For that, use OU.
 
 ### `to_audio`
 

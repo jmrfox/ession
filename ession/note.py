@@ -27,8 +27,6 @@ class Note:
     @property
     def frequency(self) -> float:
         """Resolved frequency in Hz (0.0 for rests)."""
-        if self.pitch is None:
-            return 0.0
         return parse_pitch(self.pitch)
 
     @property

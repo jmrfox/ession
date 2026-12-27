@@ -12,6 +12,8 @@ are in ``tests/`` and are run with ``uv run pytest``.
 import matplotlib
 matplotlib.use("Agg")
 
+import numpy as np
+
 from ession import (
     Audio,
     BrownianMotion,
@@ -49,14 +51,19 @@ print("  Wrote audio/gen_markov.wav\n")
 
 # --- Cellular Automaton ---
 print("--- CellularAutomaton ---")
-ca = CellularAutomaton(rule=30, width=256, seed=42)
+ca = CellularAutomaton(rule=30, seed=42)
 print(ca)
 
 audio = ca.to_waveform(generations=200)
 print(f"  Waveform: {audio}")
 audio.write("audio/gen_ca_waveform.wav")
 
-audio = ca.to_spectral(generations=200)
+# A wide row makes each generation last long enough to hear (12 ms).
+# The pattern starts from a low cell, at about 1100 Hz.
+start = np.zeros(2048, dtype=int)
+start[100] = 1
+wide = CellularAutomaton(rule=90, width=2048, seed=42)
+audio = wide.to_spectral(generations=200, initial=start)
 print(f"  Spectral: {audio}")
 audio.write("audio/gen_ca_spectral.wav")
 print("  Wrote CA audio files\n")
@@ -72,7 +79,8 @@ print("  Wrote audio/gen_logistic.wav\n")
 
 # --- Lorenz Attractor ---
 print("--- LorenzAttractor ---")
-lorenz = LorenzAttractor(dt=1.0 / 44100)
+# The time step sets the pitch: this one gives about 55 Hz, a low A.
+lorenz = LorenzAttractor(dt=0.75 * 55 / 44100)
 print(lorenz)
 audio = lorenz.to_stereo(duration=3.0)
 print(f"  Stereo: {audio}")

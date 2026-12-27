@@ -29,15 +29,17 @@ This guide explains every feature of `ession` in two ways at once: as a tool for
 
 13. [Working with recordings](13-working-with-recordings.md): the command-line scripts, and placing clips on a beat grid.
 14. [Harsh but organized](14-harsh-but-organized.md): how to combine the parts into rough music with a clear structure, with a complete example.
-15. [The loop lab page](15-loop-lab-page.md): make loops from a recording, listen to them and keep the best ones, all in the browser.
+15. [The loop lab](15-loop-lab.md): from one recording to finished breakbeat and techno loops with one command.
+16. [The loop lab page](16-loop-lab-page.md): make loops from a recording, listen to them and keep the best ones, all in the browser.
 
-If you mainly want to work with your own recordings, read pages 1, 4, 5, 13 and 14 first.
+If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 and 15 first. If you want loops at once, start with page 16 (in the browser) or page 15 (with one command).
 
 ## Which tool for which job?
 
 | I want to... | Page |
 | --- | --- |
-| get finished loops from a recording without writing code | [15](15-loop-lab-page.md) |
+| get finished loops from one recording | [15](15-loop-lab.md) |
+| get finished loops from a recording without writing code | [16](16-loop-lab-page.md) |
 | cut up a drum loop and reorder it | [13](13-working-with-recordings.md), [14](14-harsh-but-organized.md) |
 | get a rhythm from two numbers | [4](04-euclidean-rhythms.md) |
 | turn a recording into a background texture | [5](05-grain-clouds.md) |
@@ -76,7 +78,7 @@ To check that all examples still run after a change to the library, use:
 uv run scripts/check_doc_examples.py
 ```
 
-It runs them in a temporary folder, so it does not add files to your project. To draw the figures again, use:
+It also runs the examples in the main README. It runs them all in a temporary folder, so it does not add files to your project. To draw the figures again, use:
 
 ```sh
 uv run scripts/make_doc_figures.py

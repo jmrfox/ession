@@ -57,7 +57,7 @@ Among all random gaps with a given average, exponential gaps have the highest en
 - `event_times(duration)` returns the times in seconds.
 - `to_impulse_audio(duration)` sets single samples to `amplitude`, and all others to zero. Each is a click. **Limitation:** two events that fall on the same sample give one click, not a louder one.
 - `scatter_sound(sound, duration, amplitude_range)` adds a copy of `sound` at each time, with a random volume in the range. Copies that run past the end are cut off without a fade. The result is not normalized, so call `normalize` before writing.
-- **Limitation:** `scatter_sound` always returns a 16-bit clip, even if `sound` had 24 or 32 bits. Set `result.bit_depth = 24` before writing if you need it.
+- The result of `scatter_sound` has the same sample rate, channels and bit depth as `sound`.
 - **Limitation:** the rate cannot change over time. To get a changing density, make several clips with different rates and join them, or make a dense one and remove events.
 - **Difference from the textbook:** the code draws at most $\lfloor 2 \lambda d \rfloor + 10$ gaps, so it could miss events in a clip that has far more events than expected. The chance of that is at most about 0.4 in a million, so you can ignore it.
 

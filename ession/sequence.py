@@ -55,27 +55,48 @@ class Sequence:
             Number of times to repeat the sequence.
         sample_rate:
             Samples per second.
+
+        Every note starts at the sample nearest to its exact
+        time, counted from the start of the whole result. Notes
+        can therefore differ in length by one sample, but the
+        rounding never adds up, however long the sequence is or
+        however often it repeats.
         """
-        clips: list[Audio] = []
-        for note in self.notes:
-            dur_s = self._note_duration_s(note)
-            clip = self.oscillator.generate(
-                frequency=note.frequency,
-                duration=dur_s,
-                amplitude=note.amplitude,
-                sample_rate=sample_rate,
-            )
-            clips.append(clip)
-        if not clips:
+        if not self.notes:
             return Audio.silence(
                 0.0, sample_rate=sample_rate
             )
-        one_pass = Audio.concatenate(*clips)
-        if repeat <= 1:
-            return one_pass
-        return Audio.concatenate(
-            *[one_pass] * repeat
-        )
+        # Exact start of every note, and the end of the last one,
+        # in beats (or seconds).
+        starts = [0.0]
+        for note in self.notes:
+            starts.append(starts[-1] + note.duration)
+
+        def to_sample(position: float) -> int:
+            if not self.use_seconds:
+                position = self._beat_to_seconds(position)
+            return round(position * sample_rate)
+
+        # A note that comes back with the same length is reused.
+        rendered: dict[tuple[int, int], Audio] = {}
+        clips: list[Audio] = []
+        for turn in range(max(repeat, 1)):
+            offset = turn * starts[-1]
+            for i, note in enumerate(self.notes):
+                n = to_sample(offset + starts[i + 1]) - to_sample(
+                    offset + starts[i]
+                )
+                if (i, n) not in rendered:
+                    # The oscillator rounds down, so half a sample is
+                    # added to get exactly n samples.
+                    rendered[i, n] = self.oscillator.generate(
+                        frequency=note.frequency,
+                        duration=(n + 0.5) / sample_rate,
+                        amplitude=note.amplitude,
+                        sample_rate=sample_rate,
+                    )
+                clips.append(rendered[i, n])
+        return Audio.concatenate(*clips)
 
     @property
     def duration_beats(self) -> float:
