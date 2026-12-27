@@ -17,6 +17,9 @@ A few terms used below:
   to steer a setting of the sound, such as volume or pitch, rather than to be
   heard directly.
 
+For a full explanation of every feature, with the mathematics and examples, see
+[the ession guide](docs/README.md).
+
 ## Installing
 
 The project uses [uv](https://docs.astral.sh/uv/), a tool that manages Python
