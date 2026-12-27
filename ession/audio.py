@@ -12,6 +12,18 @@ class Audio:
 
     DEFAULT_SAMPLE_RATE = 44100
 
+    FORMATS = ("wav", "flac", "mp3")
+    """File formats that :meth:`read` and :meth:`write` handle.
+
+    WAV and FLAC store every sample exactly (FLAC compresses without
+    losing anything). MP3 throws away detail the ear is unlikely to
+    notice, and MP3 files usually carry a short silence at the start
+    and end, so an MP3 of a loop does not loop cleanly.
+    """
+
+    TAGS = ("title", "artist", "comment", "album", "date", "genre", "copyright")
+    """Tag names that :meth:`read` keeps and :meth:`write` writes."""
+
     def __init__(
         self,
         data: np.ndarray,
@@ -25,6 +37,10 @@ class Audio:
         self.data = data.astype(np.float64)
         self.sample_rate = sample_rate
         self.bit_depth = bit_depth
+        self.metadata: dict[str, str] = {}
+        """Text tags such as ``title``, ``artist`` and ``comment``.
+        :meth:`read` fills them from the file and :meth:`write` writes
+        them; see :attr:`TAGS` for the names that are kept."""
 
     # ── Factory methods ──────────────────────────────────────────
 
@@ -41,6 +57,9 @@ class Audio:
     def read(cls, path: str | Path) -> Self:
         """Read an audio file into an Audio object.
 
+        WAV, FLAC and MP3 files can be read (see :attr:`FORMATS`).
+        Text tags (title, artist, comment and others in :attr:`TAGS`)
+        are kept in :attr:`metadata`.
         The bit depth (how precisely each sample is stored) is taken
         from the file, so writing the result back keeps that precision.
         Files with more precision than 24 bits (32-bit whole numbers or
@@ -48,12 +67,17 @@ class Audio:
         float. All other files (16 bits or fewer, or compressed formats)
         are marked 16.
         """
-        data, sr = sf.read(str(path), dtype="float64")
-        subtype = sf.info(str(path)).subtype
+        with sf.SoundFile(str(path)) as f:
+            data = f.read(dtype="float64")
+            sr = f.samplerate
+            subtype = f.subtype
+            tags = f.copy_metadata()
         bit_depth = {
             "PCM_24": 24, "PCM_32": 32, "FLOAT": 32, "DOUBLE": 32
         }.get(subtype, 16)
-        return cls(data, sr, bit_depth)
+        audio = cls(data, sr, bit_depth)
+        audio.metadata = {k: v for k, v in tags.items() if k in cls.TAGS and v}
+        return audio
 
     @classmethod
     def silence(
@@ -87,15 +111,64 @@ class Audio:
 
     # ── I/O ──────────────────────────────────────────────────────
 
-    def write(self, path: str | Path) -> Path:
+    def write(self, path: str | Path, format: str | None = None) -> Path:
+        """Write the sound to a WAV, FLAC or MP3 file.
+
+        The format is taken from ``format`` if given, otherwise from
+        the file name's extension (``.wav``, ``.flac`` or ``.mp3``).
+        Missing folders are created.
+
+        WAV keeps the bit depth (16, 24 or 32). FLAC can store at most
+        24 bits, so 32-bit sound is written to FLAC as 24-bit. MP3
+        ignores the bit depth; it loses some detail and adds a short
+        silence at the edges, so MP3 loops do not repeat seamlessly.
+
+        The tags in :attr:`metadata` are written into the file in all
+        three formats.
+        """
         path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        fmt = (format or path.suffix.lstrip(".")).lower()
+        if fmt not in self.FORMATS:
+            raise ValueError(
+                f"Unknown audio format {fmt!r}; use one of {self.FORMATS}"
+            )
         subtype_map = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}
         subtype = subtype_map.get(self.bit_depth)
         if subtype is None:
             raise ValueError(f"Bad bit_depth {self.bit_depth}; use 16/24/32")
-        sf.write(str(path), self.data, self.sample_rate, subtype=subtype)
+        if fmt == "flac" and subtype == "FLOAT":
+            subtype = "PCM_24"
+        if fmt == "mp3":
+            subtype = "MPEG_LAYER_III"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with sf.SoundFile(
+            str(path), "w", self.sample_rate, self.channels,
+            format=fmt.upper(), subtype=subtype,
+        ) as f:
+            for key, value in self.metadata.items():
+                if key in self.TAGS and value:
+                    setattr(f, key, value)
+            f.write(self.data)
         return path
+
+    # ── Channels ─────────────────────────────────────────────────
+
+    def to_mono(self) -> Audio:
+        """Return a mono copy, tags included. Stereo is mixed down by averaging."""
+        data = self.data.mean(axis=1) if self.is_stereo else self.data[:, 0]
+        out = Audio(data.copy(), self.sample_rate, self.bit_depth)
+        out.metadata = dict(self.metadata)
+        return out
+
+    def to_stereo(self) -> Audio:
+        """Return a stereo copy, tags included. Mono is copied to both channels."""
+        if self.is_stereo:
+            data = self.data.copy()
+        else:
+            data = np.repeat(self.data, 2, axis=1)
+        out = Audio(data, self.sample_rate, self.bit_depth)
+        out.metadata = dict(self.metadata)
+        return out
 
     # ── Manipulation ─────────────────────────────────────────────
 

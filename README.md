@@ -36,7 +36,7 @@ necessary.
 
 | Part | What it does |
 | --- | --- |
-| `Audio` | Holds mono or stereo samples. Reads and writes WAV files, normalizes (scales so the loudest sample reaches a chosen level), trims, joins clips end to end (`concatenate`), layers clips on top of each other (`mix`) and plots the waveform. |
+| `Audio` | Holds mono or stereo samples and the file's text tags (title, artist, comment). Reads and writes WAV, FLAC and MP3 files, normalizes (scales so the loudest sample reaches a chosen level), trims, joins clips end to end (`concatenate`), layers clips on top of each other (`mix`) and plots the waveform. |
 | `Note`, `rest` | One sound event: a pitch (in hertz, or a name such as `"C#4"`), a duration and an amplitude (loudness from 0 to 1). A rest is a silent note. |
 | `note_to_freq`, `parse_pitch` | Convert note names to frequencies in hertz. `A4` is 440 Hz. |
 | `Oscillator` | Turns a frequency and a duration into sound, using a sine, square, sawtooth or triangle wave or your own function. It fades each tone in and out over a few milliseconds to avoid clicks. |
@@ -50,6 +50,7 @@ necessary.
 | `EuclideanRhythm`, `bjorklund` | Spread a number of beats as evenly as possible over a number of steps (3 over 8 gives `x..x..x.`), using the Bjorklund algorithm. Beats become notes and the other steps become rests. A list of pitches can be laid over the beats. |
 | `LSystem` | Rewrites a short text again and again with rules, so it grows in a self-similar (fractal) way, then reads it as a melody: play a note or rest, step up or down a scale, make notes longer or shorter, and return to an earlier pitch. |
 | `ToneGraph` | A network of pitches joined by one-way, weighted arrows. Makes melodies by a random walk (heavier arrows are more likely), the shortest or most likely route between two pitches, or an Eulerian path (a route that uses every arrow once). |
+| `ession.looplab` | The loop lab: turns one recording into loops in two styles, breakbeat and hard industrial techno, each as aligned layers and a rough mix (see below). |
 
 ## Examples
 
@@ -193,6 +194,92 @@ random walk stops early if it reaches a pitch with no arrows leaving it, and
 an L-system's text can grow very fast, so use few `iterations` (or set
 `max_notes`).
 
+### The loop lab: loops to layer in Audacity
+
+The loop lab takes one sound file (WAV, FLAC or MP3) and writes several
+loops from it in one command:
+
+```sh
+uv run scripts/loop_lab.py my_sample.wav
+```
+
+The files go into `audio/loops/my_sample/` (choose another folder with
+`--out`). Open `index.html` in that folder to play every variation in a
+browser.
+
+What it does:
+
+1. **Analysis.** It finds the *hits* (moments where the sound suddenly
+   gets louder, such as drum strokes) and sorts each one into low (kicks,
+   bass), middle (snares and most other sounds) or high (hi-hats, hiss)
+   by where its energy sits in pitch. It also guesses the tempo. The guess
+   can be off by a factor of two, so each style doubles or halves it into
+   its own range (breakbeat 120 to 180 BPM, techno 130 to 160 BPM);
+   `--tempo` sets the tempo by hand. A source with fewer than four clear
+   hits, such as a drone, is treated as a texture: no tempo is guessed,
+   the style's default tempo is used (140 or 145 BPM), and the percussion
+   is cut from the source's loudest moments.
+2. **Loops.** Each loop lasts exactly a whole number of bars (4 by
+   default). To make that possible, one sixteenth note is rounded to a
+   whole number of samples, and everything else is built from whole
+   sixteenths. So every hit lands exactly on a sample, timing errors
+   never add up on repeat, and loops of 4, 8 or 16 bars at the same
+   tempo stay in line in Audacity however often they repeat. The cost
+   is that the real tempo differs from the one in the file name by less
+   than 0.05% (at 44,100 samples per second); `loops.json` records the
+   real tempo as `tempo_exact`. Sound that runs past the end, such as a reverb tail,
+   is wrapped around to the start, so the loop repeats without a click.
+   Breakbeat uses patterns loosely after classic funk breaks, with swing;
+   techno uses a steady kick on every beat. The techno kick is
+   **synthesized** (a sine wave falling in pitch, tuned to the source's
+   strongest low frequency and distorted), with the attack of one of the
+   source's low hits layered on top when there is one. Its rumbling tail
+   is the kick's own reverb, distorted, darkened and pushed down at each
+   kick. All other sounds come from the source.
+3. **Output.** Each variation is written as three layers of exactly the
+   same length (`low`, `perc` and `texture`) and a rough `mix`. Import
+   the layers into Audacity at time zero and they line up; at full
+   volume together they make the mix. No file goes above -1 dBFS (about
+   0.89 of full scale), so nothing clips. File names carry the style,
+   tempo and variation, for example `techno_145bpm_v2_low.wav`.
+   `loops.json` records the analysis and every choice that was made.
+   Every file also gets the source file's `artist` and `comment` tags
+   (Freesound puts its credit line there) and its own name as `title`.
+
+Settings, each from 0 to 1:
+
+- `--density` (default 0.5): how many optional hits play. Raising it only
+  adds hits; it never swaps them for others.
+- `--destruction` (default 0.3): how harsh. It raises distortion, bit
+  and sample-rate reduction (coarser, grittier sound) and resonant
+  feedback (a very short echo fed back into itself, so it rings at a
+  pitch tuned to the source).
+- `--drift` (default 0): how much the loop changes from bar to bar. With
+  drift the loop is 8 bars long (or 16 with `--bars 16`); the changes
+  grow towards the middle and fade out towards the end, so the loop
+  still joins up. With 0, every bar of the drums is the same.
+
+Other options: `--style breakbeat`, `--style techno` or `--style both`
+(the default); `--variations` (default 4 per style); `--seed` (the same
+seed, settings and file always give the same loops); `--format wav`
+(the default), `flac` or `mp3`. MP3 files carry a short silence at the
+start and end, so MP3 loops do not repeat seamlessly; use WAV or FLAC
+for loops.
+
+Randomness only chooses between musical options (which pattern, which
+hit plays which part, which bars change with drift); it is never the
+sound itself. If a mix still ends up mostly shapeless noise, the command
+warns; this is measured by *spectral flatness*, which is near 0 for a
+clear tone and about 0.56 for white noise, and the warning starts at
+0.3.
+
+Limitations: the band sorting is rough (a kick with a loud click can
+land in the middle band); a phase vocoder stretches the texture to the
+tempo, which smears sharp attacks; the first run takes about ten
+seconds longer while librosa prepares itself; and the tests check
+numbers (lengths, alignment, levels, formats, repeatability), not
+whether the loops sound good.
+
 ### Example scripts in `scripts/`
 
 - `example_1.py` renders a repeated two-chord pattern.
@@ -200,6 +287,7 @@ an L-system's text can grow very fast, so use few `iterations` (or set
 - `grain_cloud.py` turns a recording into a grain cloud (see above).
 - `melody_rhythm_example.py` writes Euclidean rhythm, L-system and tone
   graph examples (see above).
+- `loop_lab.py` turns one sound file into loops (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of
   them with `--help` to see how, for example
