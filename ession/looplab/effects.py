@@ -7,10 +7,10 @@ the end must come back in at the start. Two helpers here do that:
 
 - :func:`place` adds a sound at a position and wraps whatever runs past
   the end around to the start.
-- :func:`process_loop` runs an effect over the loop twice in a row and
-  keeps only the second pass. During the second pass the effect still
-  holds the tail of the first pass, which is exactly the tail that
-  wraps around in a repeating loop.
+- :func:`process_loop` runs an effect over the loop several times in a
+  row and keeps only the last pass. During the last pass the effect
+  still holds the tails of the earlier passes, which are exactly the
+  tails that wrap around in a repeating loop.
 
 The "destruction" effects come from Spotify's ``pedalboard`` library:
 
@@ -18,13 +18,15 @@ The "destruction" effects come from Spotify's ``pedalboard`` library:
   adding harsh overtones.
 - **Bitcrush** stores each sample with fewer bits, so the sound moves in
   coarse steps (a gritty, noisy edge).
-- **Resample** lowers the sample rate and holds each value until the
+- **Sample-rate reduction** (:func:`hold_samples`) lowers the sample rate and holds each value until the
   next one (*sample-and-hold*), which adds metallic, aliased tones.
 - **Resonant feedback** is a very short echo fed back into itself (a
   *comb filter*). It rings at one pitch, tuned here to the source.
 """
 
 from __future__ import annotations
+
+import math
 
 from collections.abc import Callable
 
@@ -46,6 +48,44 @@ def place(buffer: np.ndarray, sound: np.ndarray, position: int, gain: float = 1.
         buffer[position : position + len(chunk)] += chunk
         remaining = remaining[room:]
         position = 0
+
+
+WARM_UP_SECONDS = 6.0
+"""Effects run over the loop for at least this long before the pass that
+is kept, so that long tails have settled even when the loop is short."""
+
+
+def hold_samples(
+    loop: np.ndarray, sample_rate: int, rates: np.ndarray, bar_starts: list[int]
+) -> np.ndarray:
+    """Lower the sample rate by holding each value until the next one.
+
+    ``rates`` gives the new sample rate for each bar. The holding starts
+    afresh at every bar, so bars with equal input and equal rate give
+    exactly equal output. (Pedalboard's ``Resample`` counts on across
+    bars, which made every bar of a loop sound different.)
+    """
+    out = loop.copy()
+    bounds = [*bar_starts, len(loop)]
+    for start, end, rate in zip(bounds, bounds[1:], rates):
+        ratio = rate / sample_rate
+        if ratio < 1:
+            i = np.arange(end - start)
+            held = np.ceil(np.floor(i * ratio) / ratio).astype(int)
+            out[start:end] = loop[start + np.minimum(held, i)]
+    return out
+
+
+def envelope(x: np.ndarray, sample_rate: int, seconds: float = 0.01) -> np.ndarray:
+    """The level of a loop over time: a moving average (as root mean
+    square) over ``seconds``, wrapping around the ends of the loop."""
+    width = min(len(x), max(1, int(seconds * sample_rate)))
+    power = np.mean(np.square(x), axis=1)
+    left = width // 2
+    padded = np.concatenate([power[len(x) - left :], power, power[: width - left]])
+    total = np.concatenate([[0.0], np.cumsum(padded)])
+    mean = (total[width:] - total[:-width])[: len(x)] / width
+    return np.sqrt(np.maximum(mean, 0.0))
 
 
 def process_loop(
@@ -71,24 +111,30 @@ def process_loop(
     bounds = list(bar_starts) + [x.shape[1]]
     board.reset()
     n = x.shape[1]
+    passes = 1 + max(1, math.ceil(WARM_UP_SECONDS * sample_rate / n))
     pieces = []
-    for _pass in range(2):
+    for _pass in range(passes):
         for bar in range(len(bounds) - 1):
             if set_bar is not None:
                 set_bar(bar)
             pieces.append(
                 board(x[:, bounds[bar] : bounds[bar + 1]], sample_rate, reset=False)
             )
-    # When processing piece by piece, some effects (Resample) hold a
-    # few samples back, so the output stream is ``held`` samples short
-    # and that much late. Reading the second pass ``held`` samples
-    # earlier undoes both, and keeps the result exactly ``n`` long.
+    # When processing piece by piece, some effects hold a few samples
+    # back, so the output stream is ``held`` samples short and that much
+    # late. Reading the last pass ``held`` samples earlier undoes both,
+    # and keeps the result exactly ``n`` long.
     stream = np.concatenate(pieces, axis=1)
-    held = 2 * n - stream.shape[1]
-    out = stream[:, n - held : 2 * n - held]
+    held = passes * n - stream.shape[1]
+    out = stream[:, (passes - 1) * n - held : passes * n - held]
     if out.shape[1] != n:
         raise RuntimeError(f"effect returned {out.shape[1]} samples, expected {n}")
     return out.T.astype(np.float64)
+
+
+CONTOUR = 0.6
+"""How much of the clean loudness contour (in decibels, as a fraction)
+returns at full destruction."""
 
 
 class Destruction:
@@ -98,6 +144,11 @@ class Destruction:
     lowers it for layers that should stay cleaner (the low end).
     ``resonance_hz`` is the pitch the resonant feedback rings at.
     ``crush`` turns on the bit and sample-rate reduction.
+
+    Heavy distortion raises quiet moments until everything is equally
+    loud, and the rhythm disappears into steady noise. So the loudness
+    contour of the clean sound is partly put back afterwards, more so
+    the higher the destruction: the result is harsh but keeps its shape.
     """
 
     def __init__(
@@ -112,30 +163,45 @@ class Destruction:
         self.sample_rate = sample_rate
         self.distortion = pb.Distortion(drive_db=0.0)
         self.bitcrush = pb.Bitcrush(bit_depth=16)
-        self.resample = pb.Resample(
-            target_sample_rate=float(sample_rate),
-            quality=pb.Resample.Quality.ZeroOrderHold,
-        )
+        self.crush = crush
         self.comb = pb.Delay(delay_seconds=1.0 / resonance_hz, feedback=0.0, mix=0.0)
         plugins: list = []
         if self.amounts.max() > 0.01:
             plugins = [self.comb, self.distortion]
             if crush:
-                plugins += [self.bitcrush, self.resample]
+                plugins.append(self.bitcrush)
         self.board = pb.Pedalboard(plugins)
 
     def set_bar(self, bar: int) -> None:
         d = float(self.amounts[bar])
         self.distortion.drive_db = 30.0 * d
         self.bitcrush.bit_depth = 16.0 - 11.0 * d
-        self.resample.target_sample_rate = float(
-            max(2000.0, self.sample_rate * 2.0 ** (-4.0 * d))
-        )
         self.comb.feedback = 0.85 * d
         self.comb.mix = 0.35 * d
 
     def __call__(self, loop: np.ndarray, bar_starts: list[int]) -> np.ndarray:
-        return process_loop(loop, self.sample_rate, self.board, bar_starts, self.set_bar)
+        if len(self.board) == 0:
+            return loop.copy()
+        sr = self.sample_rate
+        out = process_loop(loop, sr, self.board, bar_starts, self.set_bar)
+        if self.crush:
+            rates = np.maximum(2000.0, sr * 2.0 ** (-4.0 * self.amounts))
+            out = hold_samples(out, sr, rates, bar_starts)
+        return self._restore_contour(loop, out, bar_starts)
+
+    def _restore_contour(
+        self, clean: np.ndarray, harsh: np.ndarray, bar_starts: list[int]
+    ) -> np.ndarray:
+        before, after = (envelope(x, self.sample_rate) for x in (clean, harsh))
+        if before.max() <= 0 or after.max() <= 0:
+            return harsh
+        before, after = before / before.max(), after / after.max()
+        ratio = np.clip(before / np.maximum(after, 1e-6), 1e-4, 1.0)
+        # The amount glides from bar to bar, so that drift does not click.
+        amount = np.interp(
+            np.arange(len(clean)), bar_starts, self.amounts, period=len(clean)
+        )
+        return harsh * (ratio ** (CONTOUR * amount))[:, None]
 
 
 def rms(x: np.ndarray) -> float:
