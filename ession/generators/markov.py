@@ -18,7 +18,8 @@ class MarkovChain:
     transition_matrix:
         Square matrix of transition probabilities.
         Row *i* gives the probabilities of moving from
-        ``states[i]`` to each other state. Rows are
+        ``states[i]`` to each other state. The numbers must
+        be finite and not negative. Rows are
         normalized automatically. A row of all zeros
         (a state with no way out, which happens in
         :meth:`from_sequence` when a state is only seen
@@ -40,10 +41,17 @@ class MarkovChain:
             transition_matrix, dtype=np.float64
         )
         n = len(self.states)
+        if n == 0:
+            raise ValueError("states must not be empty")
         if self.matrix.shape != (n, n):
             raise ValueError(
                 f"Matrix shape {self.matrix.shape} "
                 f"doesn't match {n} states"
+            )
+        if not np.isfinite(self.matrix).all() or (self.matrix < 0).any():
+            raise ValueError(
+                "transition_matrix must contain only finite numbers "
+                "that are zero or more"
             )
         row_sums = self.matrix.sum(axis=1, keepdims=True)
         dead_ends = row_sums[:, 0] == 0

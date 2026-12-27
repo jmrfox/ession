@@ -32,7 +32,7 @@ The code treats the row as a ring: the last cell is a neighbour of the first. **
 
 ### Four rules worth knowing
 
-- **Rule 90** sets each cell to 1 when exactly one of its neighbours is 1. From one live cell it draws the Sierpinski triangle, a fractal. The number of live cells varies strongly from row to row, so its density "breathes". **Limitation:** if the width is a power of two, such as the default 256, the pattern from one live cell erases itself when its two edges meet. Every row from generation $W/2$ onwards is empty (I checked this for widths of 64, 128 and 256). At the default width, `to_waveform` therefore holds a constant value after 0.74 seconds, which is silence. Use another width, such as 200 or 257, or a random start.
+- **Rule 90** sets each cell to 1 when exactly one of its neighbours is 1. From one live cell it draws the Sierpinski triangle, a fractal. The number of live cells varies strongly from row to row, so its density "breathes". **Limitation:** if the width is a power of two, such as 256, the pattern erases itself. Every row from generation $W/2$ onwards is empty, *whatever the starting row is*. The reason is that $2^k$ steps of rule 90 have the same effect as one step that looks $2^k$ cells to each side. With $2^k = W/2$, both sides are the same cell on the ring, and "exactly one of them" is never true. The default width is 257 for this reason, and I checked that the pattern then still lives after 3,000 generations. Rules 60 and 102 have the same weakness, and die after at most $W$ generations.
 - **Rule 30** looks random in the middle and has diagonal stripes on its left side.
 - **Rule 54** makes a regular weave.
 - **Rule 110** produces regular backgrounds with moving, colliding shapes. Cook proved that it can carry out any computation, if it is given a suitable starting row.
@@ -43,9 +43,9 @@ All rows are joined into one long list, and 0 and 1 become $-1$ and $+1$. With $
 
 $$f = \frac{f_s}{W}.$$
 
-The default width of 256 gives 172 Hz. To aim for a note, choose $W = f_s / f$, rounded. The timbre comes from the pattern in the row, and it changes as the rows change.
+The default width of 257 gives 172 Hz. To aim for a note, choose $W = f_s / f$, rounded. The timbre comes from the pattern in the row, and it changes as the rows change.
 
-**Limitation:** if most cells are off, most samples are $-1$. The wave is then far from centred on zero. I measured an average of $-0.91$ for rule 90 with 200 generations of 256 cells, of which the last 72 are empty. This offset is inaudible, but it uses up level and causes a click at the start and end. Subtract the average, as the example does.
+**Limitation:** if most cells are off, most samples are $-1$. The wave is then far from centred on zero. I measured an average of $-0.85$ for rule 90 with 200 generations of 257 cells. This offset is inaudible, but it uses up level and causes a click at the start and end. Subtract the average, as the example does.
 
 ### Way 2: `to_spectral`
 
@@ -57,15 +57,15 @@ so the first cell is 0 Hz and the last is $f_s / 2$. I confirmed this formula by
 
 $$x[n] = \frac{\sum_t x_t[n] w[n - t H]}{\sum_t w[n - t H]^2}.$$
 
-The result has $(G - 1) H$ samples when $W$ is even, and it is scaled to a peak of 1.
+The result has $(G - 1) H$ samples when $W$ is even and one more when $W$ is odd, and it is scaled to a peak of 1.
 
-**Limitation: do not use the default settings.** The defaults are $W = 256$ and $H = 512$, so each piece is shorter than the distance between pieces. This causes two problems. First, there is silence between the pieces. Second, near the edges of each piece the windows are almost zero, and dividing by their square turns those edges into tall spikes. After scaling to the highest spike, almost everything else is nearly silent. For rule 30 with 200 rows, 98% of the samples were below 1% of the peak. SciPy prints the warning "NOLA condition failed" in this case. Use `hop_length=width // 4`.
-
-![The default hop length gives isolated spikes, while a quarter of the width gives a continuous sound](figures/automata_spectral.png)
+**The pieces must overlap.** Near the edges of each piece the window is almost zero. If no other piece covers that place, the formula divides by almost nothing, which makes tall spikes, and if $H \gt W$ there is silence between the pieces as well. The code therefore accepts only $H \le W/2$, and the default is $H = \lfloor W/4 \rfloor$. With $W = 257$, $H$ is 64. For rule 30 with 200 rows, about 5% of the samples are then below 1% of the peak, which is normal for a wave that keeps crossing zero.
 
 Because the frequencies are spaced evenly, and not by musical intervals, a dense picture sounds like metallic noise. Because the phases are random and unrelated from row to row, even a cell that stays on does not give a pure tone.
 
-Rows also pass quickly. Each lasts $H / f_s$ seconds, which is 1.5 milliseconds for $W = 256$ and $H = 64$. To hear the shape of the picture, use a larger width. With $W = 2048$ and $H = 512$, a row lasts 11.6 milliseconds.
+**Limitation:** at the default width, rows pass quickly. Each lasts $H / f_s$ seconds, which is 1.5 milliseconds for $H = 64$, so 200 rows last only 0.29 seconds. To hear the shape of the picture, use a larger width. With $W = 2048$, the default $H$ is 512 and a row lasts 11.6 milliseconds.
+
+![The same 200 rows of rule 90 as sound: a short, broad burst with 257 cells, and a clear shape with 2048 cells](figures/automata_spectral.png)
 
 ### Way 3: `to_note_triggers`
 
@@ -78,13 +78,13 @@ This follows one cell down the generations and returns a list of true and false 
 | 90 | `x...............` | one hit only; use a neighbouring cell instead |
 | 110 | `xxxxxxxxxxxxxxxx` | always on; use a cell to its left instead |
 
-**Limitation:** the default `cell_index=0` is the far edge of the row, while the default starting cell is in the middle. With rule 30 and 256 cells, the first 129 steps are all silent. Use `cell_index=width // 2` or a cell near it.
+The default is the middle cell, `cell_index=width // 2`, which is also the cell that starts alive. **Limitation:** as the table shows, the middle cell is a poor choice for rules 90 and 110. A cell far from the middle stays silent until the pattern reaches it, which takes one generation per cell.
 
 ## What the code does
 
 - `run(generations, initial)` returns the picture as an array of 0s and 1s, with one row per generation. The first row is the starting row.
 - **Limitation:** `seed` does not make the starting row random. By default the row has a single live cell. For a random start, pass `initial=ca.random_initial(density)`. The seed affects only that function and the phases in `to_spectral`.
-- **Limitation:** your own `initial` must have exactly `width` values, each 0 or 1.
+- Your own `initial` must have exactly `width` values, each 0 or 1. Anything else gives an error.
 - A Game of Life, or any other two-dimensional automaton, is not included.
 
 ## Example
@@ -106,7 +106,7 @@ tone.normalize(0.9).write("audio/docs/11_waveform.wav")
 start = np.zeros(2048, dtype=np.uint8)
 start[100] = 1  # start low, at about 1080 Hz
 texture = CellularAutomaton(rule=90, width=2048, seed=1).to_spectral(
-    generations=300, initial=start, hop_length=512
+    generations=300, initial=start
 )
 texture.normalize(0.9).write("audio/docs/11_spectral.wav")
 print(tone, texture)

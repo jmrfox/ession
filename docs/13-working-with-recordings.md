@@ -2,7 +2,7 @@
 
 Previous: [Chaos](12-chaos.md) · [Index](README.md) · Next: [Harsh but organized](14-harsh-but-organized.md)
 
-This page covers the command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. Every script reads a file that you name and writes its results to other files. **Limitation:** the scripts replace existing files without asking, so for `grain_cloud.py`, where you choose the output name, do not give the name of your original. Run each one from the project folder, and add `--help` to see all settings.
+This page covers the smaller command-line scripts that start from a sound file, and shows how to place recorded clips on a beat grid. The largest script, which makes finished loops, has [its own page](15-loop-lab.md). Every script reads a file that you name and writes its results to other files. **Limitation:** `chop_audio.py`, `generate_from_sample.py` and `grain_cloud.py` replace existing files without asking. The one exception is that `grain_cloud.py`, where you choose the output name, refuses to replace the recording that it reads. Run each one from the project folder, and add `--help` to see all settings.
 
 ## Cutting a loop into equal pieces: `chop_audio.py`
 
@@ -44,18 +44,18 @@ This script makes up to six new versions of a file, one per method. It writes th
 uv run scripts/generate_from_sample.py audio/example_1.wav -g poisson lorenz --duration 4 --seed 1
 ```
 
-The table describes what the code does. For `ca` and `logistic`, this differs from what the script's own help text says.
+`ca` and `logistic` work in steps of a sixteenth note. Set `--tempo` to the tempo of your file so that the steps fit it; the default is 120. **Limitation:** the script does not detect the tempo, and it counts the steps from the start of the file.
 
 | Name | What it does | What to expect |
 | --- | --- | --- |
 | `poisson` | Scatters copies of the whole file at 4 copies per second on average ([page 9](09-poisson-events.md)). | A dense pile-up if the file is longer than about a second. It works best on short clips. |
-| `brownian` | Multiplies the file by a Brownian control signal, one step per sample ([page 10](10-random-walks.md)). | **Limitation:** the control signal sticks at 0 or 1 almost all the time. In a 4-second test, it was within 1% of one end for 98% of the time. So it switches the sound on or off for long periods, and does not make it drift. |
+| `brownian` | Multiplies the file by a Brownian control signal, one step per sample ([page 10](10-random-walks.md)). | The volume drifts. It reaches silence once and full level once, and wanders in between. In ten 4-second tests, it was within 1% of either end for about 0.1% of the time. |
 | `lorenz` | Moves the sound between left and right, following $x$ of the Lorenz system at about 1.3 loops per second ([page 12](12-chaos.md)). | Clear, irregular movement. The file is made mono first. The panning is not constant-power, so the sound is weaker when it is in the centre. |
-| `ca` | Multiplies the file by the cells of rule 30, smoothed over 5 milliseconds ([page 11](11-cellular-automata.md)). | **Limitation:** the help calls this an on/off gate, but it is nearly inaudible. There is one cell per sample, so the smoothing averages about 220 cells, and the multiplier stays near 0.5 (I measured a typical deviation of 0.03). |
-| `logistic` | Multiplies each sample by a value of the logistic map with $r = 3.99$. | **Limitation:** the script's description says that it changes the playback speed, but it changes the amplitude. Because the value is new for every sample, the result is your file with noise added that follows its volume. |
+| `ca` | Switches the file on and off with the cells of rule 30 on a ring of 16 cells ([page 11](11-cellular-automata.md)). Each cell lasts one step, so each generation is one bar. The switching is smoothed over 5 milliseconds. | A chopped rhythm that changes from bar to bar. With the default seed, the first two bars are `x..x...xxx...xx.` and `xxxxx.xx..x.xx..`. The first step is always on. |
+| `logistic` | Plays each step at a new speed. A value $x$ of the logistic map with $r = 3.99$ ([page 12](12-chaos.md)) gives a change of $\mathrm{round}(24 x - 12)$ semitones, so the speed lies between half and double. | The pitch jumps on the grid in whole semitones, as if a hand changed the speed of a tape. **Limitation:** speed and pitch change together, so the rhythm inside the file no longer fits its old tempo. When the end of the file is reached it starts again, which can click. |
 | `ou` | Mixes 60% of the file with 40% of an OU signal used as sound ([page 10](10-random-walks.md)). | With $\theta = 3$, most of the added signal is below the range of hearing. It mainly uses up level. |
 
-**Limitation:** the results are always 16-bit files, even if the source had a higher bit depth.
+The results have the same bit depth as the source.
 
 ## Making a texture: `grain_cloud.py`
 
@@ -71,7 +71,7 @@ The library's `Sequence` plays only oscillator tones. To play recorded clips in 
 
 $$n_s = \mathrm{round}\left(s \cdot \frac{60}{4 T} f_s\right).$$
 
-It is important to compute each position from $s$ and not by adding a rounded step length again and again. The rounding errors then never add up, unlike in [`Sequence`](03-notes-pitch-and-sequences.md#timing-and-loop-length).
+It is important to compute each position from $s$ and not by adding a rounded step length again and again. The rounding errors then never add up. [`Sequence`](03-notes-pitch-and-sequences.md#timing-and-loop-length) works in the same way.
 
 ```python
 import numpy as np

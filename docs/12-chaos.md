@@ -54,8 +54,9 @@ The map is more useful as a **control signal**, with one value per beat or per s
 
 ### What to watch for
 
-- **Limitation:** the code does not check $r$. Above 4, the values run away to minus infinity without any error message.
-- **Limitation:** the default start `x0=0.5` fails at `r=4`. The values are 0.5, 1, 0, 0, 0, and so on. Use another start, such as 0.4.
+- The code accepts only $1 \lt r \le 4$ and $0 \lt x_0 \lt 1$. Above 4, the values would run away to minus infinity. At 1 or below, they die away to 0.
+- **Limitation:** the default start `x0=0.5` gives an error at `r=4`, because the values would be 0.5, 1, 0, 0, 0, and so on. Use another start, such as 0.4.
+- **Difference from the exact map:** at `r=4`, rounding in the computer can turn a value just below 1 into exactly 1, and everything after it would be 0. The code keeps values one rounding step below 1, so that the sequence climbs away from 0 again.
 - The first values are a transition from the start to the long-run behaviour. Drop the first hundred or so if you want the settled pattern.
 
 ---
@@ -86,7 +87,7 @@ $$f \approx \frac{\Delta f_s}{0.75}, \quad \text{so choose} \quad \Delta = \frac
 
 I tested the formula with targets of 55 and 110 Hz, and measured 54.0 and 109.3 Hz.
 
-**Limitation:** the setting `dt=1/44100`, which the project's README and example script use, gives a main frequency of about 1.3 Hz. That is far below the lowest pitch that people hear (about 20 Hz). In a 3-second test, at most about 0.1% of the signal's power was above 20 Hz, and most of that came from the sudden start and end of the clip. It is a good speed for a control signal, but as sound it is almost silent. The right side of the figure compares it with a step chosen for 55 Hz. The default `dt=0.01` gives about 590 Hz.
+**Limitation:** a natural-looking choice, `dt=1/44100`, gives a main frequency of about 1.3 Hz. That is far below the lowest pitch that people hear (about 20 Hz). In a 3-second test, at most about 0.1% of the signal's power was above 20 Hz, and most of that came from the sudden start and end of the clip. It is a good speed for a control signal, but as sound it is almost silent. The right side of the figure compares it with a step chosen for 55 Hz. The default `dt=0.01` gives about 590 Hz.
 
 **Limitation:** the pitch is only approximate, because each loop takes a slightly different time. A larger `dt` is also less accurate, and a much larger one makes the calculation fail.
 

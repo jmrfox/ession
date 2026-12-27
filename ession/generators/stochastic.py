@@ -5,6 +5,21 @@ import numpy as np
 from ession.audio import Audio
 
 
+def _stretch(raw: np.ndarray, low: float, high: float) -> np.ndarray:
+    """Scale values so that the smallest is ``low`` and the largest ``high``.
+
+    Values that are all equal go to the middle of the range.
+    """
+    if raw.size == 0:
+        return raw
+    mn, mx = raw.min(), raw.max()
+    if mx > mn:
+        normed = (raw - mn) / (mx - mn)
+    else:
+        normed = np.full_like(raw, 0.5)
+    return low + (high - low) * normed
+
+
 class BrownianMotion:
     """Brownian motion (Wiener process) for audio generation.
 
@@ -78,11 +93,12 @@ class BrownianMotion:
     ) -> np.ndarray:
         """Generate a control signal mapped to [low, high].
 
-        Uses a sigmoid to keep values bounded.
+        The whole walk is scaled so that its lowest value is
+        ``low`` and its highest is ``high``. It therefore keeps
+        moving however long it is, and without drift the
+        volatility has no effect on it.
         """
-        raw = self.sample(n)
-        sigmoid = 1.0 / (1.0 + np.exp(-raw))
-        return low + (high - low) * sigmoid
+        return _stretch(self.sample(n), low, high)
 
     def __repr__(self) -> str:
         return (
@@ -160,19 +176,20 @@ class OrnsteinUhlenbeck:
     def to_control(
         self,
         n: int,
-        dt: float = 1.0,
+        dt: float = 0.01,
         low: float = 0.0,
         high: float = 1.0,
     ) -> np.ndarray:
-        """Control signal mapped to [low, high]."""
-        raw = self.sample(n, dt)
-        mn, mx = raw.min(), raw.max()
-        span = mx - mn
-        if span > 0:
-            normed = (raw - mn) / span
-        else:
-            normed = np.full_like(raw, 0.5)
-        return low + (high - low) * normed
+        """Control signal mapped to [low, high].
+
+        ``dt`` is the time between two values. The signal drifts
+        smoothly when ``theta * dt`` is much less than 1: it then
+        remembers its past for about ``1 / (theta * dt)`` values,
+        which is 100 values with the default settings. At
+        ``theta * dt = 1`` there is no memory and the result is
+        white noise.
+        """
+        return _stretch(self.sample(n, dt), low, high)
 
     def __repr__(self) -> str:
         return (
@@ -248,6 +265,9 @@ class PoissonProcess:
             Total output duration in seconds.
         amplitude_range:
             (min, max) amplitude for each event.
+
+        The result has the sample rate, channels and bit depth
+        of ``sound``.
         """
         sr = sound.sample_rate
         n = int(duration * sr)
@@ -264,7 +284,7 @@ class PoissonProcess:
             out[idx:end] += (
                 sound.data[:length] * amp
             )
-        return Audio(out, sr)
+        return Audio(out, sr, sound.bit_depth)
 
     def __repr__(self) -> str:
         return f"PoissonProcess(rate={self.rate})"

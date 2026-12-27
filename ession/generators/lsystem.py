@@ -151,7 +151,10 @@ class LSystem:
             The characters that play a note.
         max_notes:
             Stop after this many notes and rests. ``None``
-            means no limit.
+            means no limit. This limits how much of the
+            finished text is played, not how far the text
+            grows: the whole text is built first, so too many
+            ``iterations`` still raise an error.
         pitch_range:
             Lowest and highest allowed pitch, as MIDI note
             numbers. The default, 21 to 108, is the range of a
@@ -173,7 +176,8 @@ class LSystem:
         ------
         ValueError
             If the text contains a ``]`` with no matching
-            ``[`` before it, or a range is invalid.
+            ``[`` before it, a range is invalid, or the text
+            grows too long (see :meth:`expand`).
         """
         if scale is None:
             scale = list(range(12))

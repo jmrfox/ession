@@ -37,16 +37,19 @@ def test_brownian_to_control_stays_in_range():
     assert c.min() >= 200 and c.max() <= 800
 
 
-def test_brownian_to_control_saturates_on_long_runs():
-    """Known limitation, recorded so it is noticed.
+@pytest.mark.parametrize("n", [1000, 100_000])
+def test_brownian_to_control_does_not_stick(n):
+    """A squashing curve used to pin long signals at one end of the range."""
+    for seed in range(5):
+        c = BrownianMotion(seed=seed).to_control(n, low=200, high=800)
+        assert c.min() == pytest.approx(200) and c.max() == pytest.approx(800)
+        assert np.mean((c < 206) | (c > 794)) < 0.25  # within 1% of an end
+        assert np.abs(np.diff(c)).max() < 0.25 * 600  # it drifts, not jumps
 
-    The walk is not pulled back toward the middle, so over many steps it
-    wanders far from zero and the squashing curve (a sigmoid) pins the
-    control signal at its upper or lower limit.
-    """
-    c = BrownianMotion(seed=3).to_control(1000, low=200, high=800)
-    at_limit = np.isclose(c, 200) | np.isclose(c, 800)
-    assert at_limit[-100:].all()
+
+def test_controls_of_length_zero_are_empty():
+    assert len(BrownianMotion(seed=0).to_control(0)) == 0
+    assert len(OrnsteinUhlenbeck(seed=0).to_control(0)) == 0
 
 
 def test_brownian_zero_duration():
@@ -78,6 +81,16 @@ def test_ou_to_audio_and_control():
     assert np.max(np.abs(a.data)) == pytest.approx(1.0)
     c = OrnsteinUhlenbeck(seed=4).to_control(500, low=-3, high=3)
     assert c.min() == pytest.approx(-3) and c.max() == pytest.approx(3)
+
+
+def test_ou_default_control_drifts_slowly():
+    """With the old default dt of 1.0 neighbouring values were unrelated."""
+    c = OrnsteinUhlenbeck(seed=1).to_control(20_000)
+    d = c - c.mean()
+    related = lambda lag: np.mean(d[:-lag] * d[lag:]) / np.mean(d**2)
+    assert related(1) > 0.97
+    # The memory is about 100 values: the theory gives exp(-1) = 0.37 there.
+    assert related(100) == pytest.approx(np.exp(-1), abs=0.15)
 
 
 def test_ou_constant_control_sits_in_the_middle():
@@ -137,3 +150,10 @@ def test_reprs():
     assert repr(BrownianMotion(0.1, 2)) == "BrownianMotion(drift=0.1, volatility=2)"
     assert repr(OrnsteinUhlenbeck(1, 0, 0.3)) == "OrnsteinUhlenbeck(theta=1, mu=0, sigma=0.3)"
     assert repr(PoissonProcess(4)) == "PoissonProcess(rate=4)"
+
+
+@pytest.mark.parametrize("bit_depth", [16, 24, 32])
+def test_poisson_scatter_keeps_bit_depth(bit_depth):
+    sound = Audio(np.ones(5), SR, bit_depth)
+    out = PoissonProcess(rate=10, seed=0).scatter_sound(sound, 0.5)
+    assert out.bit_depth == bit_depth

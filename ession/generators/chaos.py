@@ -15,24 +15,46 @@ class LogisticMap:
     Parameters
     ----------
     r:
-        Growth rate parameter.
+        Growth rate, above 1 and at most 4. Above 4 the values
+        run away to minus infinity, and at 1 or below they die
+        away to 0, so both are refused.
     x0:
-        Initial value in (0, 1).
+        Initial value, above 0 and below 1. The one start that
+        falls to 0 and stays there at once (0.5 when *r* is 4)
+        is refused.
     """
 
     def __init__(
         self, r: float = 3.9, x0: float = 0.5
     ) -> None:
+        if not 1.0 < r <= 4.0:
+            raise ValueError(
+                f"r must be above 1 and at most 4, got {r}. Above 4 the "
+                "values run away to minus infinity; at 1 or below they "
+                "die away to 0."
+            )
+        if not 0.0 < x0 < 1.0:
+            raise ValueError(f"x0 must be above 0 and below 1, got {x0}")
+        if r * x0 * (1.0 - x0) >= 1.0:
+            raise ValueError(
+                f"With r={r}, the start x0={x0} goes to 1 and then stays "
+                "at 0 for ever. Use another start, such as x0=0.4."
+            )
         self.r = r
         self.x0 = x0
 
     def iterate(self, n: int) -> np.ndarray:
         """Return *n* values of the logistic map."""
+        # With r = 4, rounding can turn a value just below 1 into exactly
+        # 1, after which every value would be 0. Staying one rounding step
+        # below 1 lets the sequence climb away from 0 again, as the exact
+        # map does.
+        below_one = np.nextafter(1.0, 0.0)
         xs = np.empty(n, dtype=np.float64)
         x = self.x0
         for i in range(n):
             xs[i] = x
-            x = self.r * x * (1.0 - x)
+            x = min(self.r * x * (1.0 - x), below_one)
         return xs
 
     def to_audio(
@@ -69,7 +91,12 @@ class LorenzAttractor:
         Standard Lorenz parameters.
         Defaults are the classic chaotic values.
     dt:
-        Integration time step.
+        Integration time step. When the system is played as
+        sound, one step is one sample, so ``dt`` sets the
+        pitch: for about ``f`` hertz use
+        ``0.75 * f / sample_rate``. A step of
+        ``1 / sample_rate`` is far too slow to hear (about
+        1.3 Hz), but useful for control signals.
     state:
         Initial (x, y, z). Defaults to (1, 1, 1).
     """
@@ -172,6 +199,8 @@ class LorenzAttractor:
         Returns shape ``(n_steps, 3)``.
         """
         traj = self.integrate(n_steps)
+        if n_steps == 0:
+            return traj  # nothing to scale
         for i in range(3):
             col = traj[:, i]
             mn, mx = col.min(), col.max()

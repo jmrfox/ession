@@ -22,7 +22,7 @@ $$x[n] = x(n / f_s), \quad n = 0, 1, \dots, N - 1,$$
 
 where $n$ counts samples and $N$ is the number of samples. The duration is $N / f_s$ seconds. In the code, `len(audio)` is $N$ and `audio.duration` is $N / f_s$.
 
-When you ask for a duration of $d$ seconds, almost every part of the library uses $N = \lfloor d f_s \rfloor$, where $\lfloor \cdot \rfloor$ means "round down to a whole number". The result can therefore be up to one sample (0.023 milliseconds) shorter than you asked for. This matters only when many short pieces are joined, as [page 3](03-notes-pitch-and-sequences.md#timing-and-loop-length) explains. `GrainCloud` is the exception: it rounds to the nearest sample.
+When you ask for a duration of $d$ seconds, almost every part of the library uses $N = \lfloor d f_s \rfloor$, where $\lfloor \cdot \rfloor$ means "round down to a whole number". The result can therefore be up to one sample (0.023 milliseconds) shorter than you asked for. This matters only when you join many short pieces yourself. `Sequence` avoids the problem, as [page 3](03-notes-pitch-and-sequences.md#timing-and-loop-length) explains. `Sequence` and `GrainCloud` are the exceptions to the formula: they round to the nearest sample.
 
 ### The highest frequency that can be stored
 

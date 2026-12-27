@@ -202,3 +202,7 @@ def test_tags_round_trip(tmp_path, ext):
     b = Audio.read(a.write(tmp_path / f"x.{ext}"))
     assert b.metadata == a.metadata
     assert b.to_stereo().metadata == a.metadata
+
+
+def test_normalize_leaves_an_empty_clip_unchanged():
+    assert len(Audio(np.zeros(0)).normalize()) == 0

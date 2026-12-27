@@ -43,6 +43,13 @@ def main() -> None:
     args = parse_args()
 
     audio = Audio.read(args.input)
+    if args.segments < 1:
+        raise SystemExit("error: segments must be at least 1")
+    if len(audio) < args.segments:
+        raise SystemExit(
+            f"error: {args.input} has only {len(audio)} samples, too few "
+            f"for {args.segments} segments"
+        )
     stem = args.input.stem
     out_dir = Path("audio") / stem
     out_dir.mkdir(parents=True, exist_ok=True)
