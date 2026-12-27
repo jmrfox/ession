@@ -1,6 +1,6 @@
 # 15. The loop lab
 
-Previous: [Structure](14-structure.md) · [Index](README.md)
+Previous: [Structure](14-structure.md) · [Index](README.md) · Next: [The loop lab page](16-loop-lab-page.md)
 
 ## The idea
 
