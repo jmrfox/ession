@@ -319,8 +319,10 @@ def _imprint(
         part = passage(data, rate, s, longest)
         # Cleaning a recording leaves inaudible traces in its silent parts, about
         # 100 decibels below the rest. They must not be raised to the level of
-        # the leader, so a passage 80 decibels below the rest counts as silent.
-        return part if np.mean(part**2) > 1e-8 * np.mean(data**2) else np.zeros_like(part)
+        # the leader, so a passage 80 decibels below the recording counts as
+        # silent. Excluded pieces count here, because their traces remain.
+        whole = np.mean(recording.pieces.material.audio.data ** 2)
+        return part if np.mean(part**2) > 1e-8 * whole else np.zeros_like(part)
 
     if s.method == "hits":
         strikes = _strikes(recording, events, s)

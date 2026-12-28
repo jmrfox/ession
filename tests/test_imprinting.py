@@ -296,6 +296,19 @@ def test_a_silent_passage_stays_silent_and_is_not_amplified(method, drums):
     assert any("Track B is silent" in w for w in m.warnings)
 
 
+def test_a_passage_is_also_silent_if_the_loud_pieces_are_excluded(drums):
+    """The traces of the loud pieces must not be compared with each other."""
+    rng, data = np.random.default_rng(1), np.zeros(6 * SR)
+    data[:SR] = rng.normal(0, 0.5, SR)
+    data[2 * SR : 2 * SR + 4000] = rng.normal(0, 2e-4, 4000)
+    other = cut(prepare(Audio(data, SR), "m", tempo=120), CutSettings("beats"))
+    settings = only("imprint", sound="passage", find=False, position=1.0, length=1.0)
+    settings.recordings[1].excluded = tuple(i for i, p in enumerate(other.pieces) if p.start < SR)
+    m = one([drums, other], settings)
+    assert not m.tracks[1].any()
+    assert any("Track B is silent" in w for w in m.warnings)
+
+
 @pytest.mark.parametrize("method", METHODS)
 def test_no_energy_that_is_too_low_to_hear_is_made(method, drums, tones):
     x = one([drums, tones], only("imprint", method=method, sound="passage", bands=100)).mix[:, 0]
