@@ -88,6 +88,26 @@ def test_nothing_sounds_before_a_hit():
     assert np.abs(out[RATE // 4 : RATE // 2]).max() < 1e-3 * np.abs(out).max()
 
 
+def test_a_bass_that_is_cut_off_at_the_end_leaves_no_trace_at_the_start():
+    x = np.zeros((3 * RATE, 2))
+    x[RATE:] = 0.8 * tone(45)
+    x = x[: -RATE // 100]  # stops in the middle of a period
+    for offset in (0, 0.3):
+        out = without_rumble(Audio(x + offset, RATE)).data
+        assert np.abs(out[: RATE // 2]).max() < 0.005
+    material = prepare(Audio(x, RATE), "x", 120)
+    assert not material.abrupt and np.abs(material.audio.data[: RATE // 2]).max() < 0.005
+
+
+def test_a_loop_stays_a_loop_and_audible_bass_keeps_its_level():
+    for hz, loss in ((30, 0.78), (40, 0.26), (60, 0.05)):
+        x = tone(hz)
+        x = np.roll(x, 300, axis=0)  # a loop may start anywhere in a period
+        out = without_rumble(Audio(x, RATE)).data
+        assert joins(out)
+        assert db(np.std(out) / np.std(x)) == pytest.approx(-loss, abs=0.02)
+
+
 @pytest.mark.parametrize("load", (lambda a: prepare(a, "x", 120), analyze))
 def test_every_way_to_load_removes_it_and_says_so(load):
     drums = drum_loop(sr=RATE)
@@ -225,6 +245,23 @@ def test_crowding_controls_in_a_loop_of_one_recording():
     assert strongest == {0}
 
 
+def test_a_piece_is_only_stopped_by_its_own_pattern(sets):
+    """Each pattern is a track of its own, also in an Audacity project."""
+    settings = SliceSettings(bars=1, variations=1, seed=4)
+    settings.set("order.method", "euclid")
+    settings.set("order.voices", 3)
+    long = cut(prepare(bass_line(sr=RATE), "b", 120))
+    settings.set("treat.choke", 1)
+    made = make_slices(long, settings)[0]
+    apart = 0.005 * RATE
+    for number, voice in enumerate(made.voices):
+        events = [e for e in made.events if e.voice == number]
+        for e, gap in zip(events, until_next(events, len(voice), apart)):
+            ring = min(gap, long.pieces[e.piece].length) - 0.01 * RATE
+            heard = voice[(int(e.start) + np.arange(int(ring) - 400, int(ring))) % len(voice)]
+            assert np.abs(heard).max() > 0.01
+
+
 # ── Harshness ───────────────────────────────────────────────────
 
 
@@ -275,6 +312,7 @@ def test_make_room_helps_the_played_mix_and_never_the_tracks(sets, tmp_path):
     plain = one(sets, settings)
     assert "practically inaudible" in plain.warnings[0] and "B practically" in plain.description
     assert np.allclose(sum(t.astype(float) for t in plain.tracks), plain.mix)
+    assert "raise Make room" in plain.warnings[0]
     settings.room = 0.8
     helped = one(sets, settings)
     # This bass is so quiet that the largest changes are not enough for the goal.
@@ -291,6 +329,15 @@ def test_make_room_helps_the_played_mix_and_never_the_tracks(sets, tmp_path):
     *stems, mix = read_project(path)["tracks"]
     for track, wanted in zip([*stems, mix], [*plain.tracks, plain.mix]):
         assert np.abs(track["clips"][0]["data"] - wanted).max() < 1e-6
+
+
+def test_the_warning_only_suggests_what_is_still_possible(sets):
+    settings = only("")
+    settings.recordings[1].volume = -24
+    settings.room = 1.0
+    (warning,) = one(sets, settings).warnings
+    assert "practically inaudible" in warning
+    assert "raise Make room" not in warning and "raise its volume" in warning
 
 
 def test_all_controls_together_keep_the_loop_and_the_sum(sets, tmp_path):

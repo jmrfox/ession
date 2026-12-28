@@ -163,7 +163,7 @@ Two settings of each recording make a track less crowded. They also work in the 
 
 ### Harshness of each recording
 
-`treat.harshness` from −1 (softest) to 1 (harshest) changes a whole track. The loudness of the track stays the same (measured in **LUFS**, a unit that follows hearing), so you compare the colour and not the volume.
+`treat.harshness` from −1 (softest) to 1 (harshest) changes a whole track. The loudness of the track stays the same (measured in **LUFS**, a unit that follows hearing), so you compare the colour and not the volume. **Limitation:** the highest peak of the whole set is set to −1 decibel afterwards. This can change the volume of all tracks together, but not their balance.
 
 - **Above 0**, the range around 3,000 hertz, where the ear is most sensitive, is raised by up to 12 decibels. Half of the sound above 200 hertz is then **saturated**: its peaks are flattened with the curve $\tanh$, which adds overtones. The bass stays clean.
 - **Below 0**, the range from 2,000 to 9,000 hertz is lowered, by up to 4 decibels always and by up to 12 at its loudest moments. **Limitation:** this makes a distorted sound milder, but it cannot undo distortion that is already in the recording.
@@ -174,7 +174,7 @@ The effect `distortion` works on single pieces and at random. Harshness works on
 
 Some recordings contain strong movements below about 20 hertz, or a constant **offset** (the wave does not swing around 0). Nobody hears them, but they use up the volume and mislead every measurement of loudness and tone colour. In one industrial loop, 89% of the energy was of this kind. Equal loudness and matching then compared something inaudible.
 
-This low energy is therefore removed from every recording when it is loaded, before it is cut or measured. This step cannot be switched off. Loops that were made with earlier versions of the program did not have it. A filter lowers 20 hertz by 3 decibels, and everything below by 12 decibels more for each octave. At 40 hertz the loss is 0.3 decibels. If at least a tenth of the energy was removed, a note says so. **Limitation:** results from before this step was added cannot always be repeated. In my test with 24 older mixes, the cutting often found a few more or fewer pieces, so the random choices then took other pieces. With `levels=equal`, the balance also changed by up to 5 decibels.
+This low energy is therefore removed from every recording when it is loaded, before it is cut or measured. This step cannot be switched off. Loops that were made with earlier versions of the program did not have it. A filter lowers 20 hertz by 3 decibels, and everything below by 12 decibels more for each octave. At 30 hertz the loss is 0.8 decibels, and at 40 hertz it is 0.3. If the end of a recording runs into its start without a jump, the filter treats it as a loop. Otherwise it assumes silence before the start, so that a cut-off bass at the end does not leave a trace at the start. If at least a tenth of the energy was removed, a note says so. **Limitation:** results from before this step was added cannot always be repeated. In my test with 24 older mixes, the cutting often found a few more or fewer pieces, so the random choices then took other pieces. With `levels=equal`, the balance also changed by up to 5 decibels.
 
 ## Order of the steps, levels and length
 

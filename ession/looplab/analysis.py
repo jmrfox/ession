@@ -284,16 +284,27 @@ def without_rumble(audio: Audio, below: float = RUMBLE_HZ) -> Audio:
 
     Some recordings have most of their energy there. It makes every
     measurement of loudness or tone colour misleading, so it is removed
-    before a sound is used. The timing stays the same, and a loop stays a loop.
+    before a sound is used. The timing stays the same, and a loop stays a loop:
+    if the end of the recording runs into its start without a jump, the filter
+    also runs from the end into the start. Otherwise silence comes first, so
+    that a bass that is cut off at the end is not heard at the start.
 
     This is a high-pass filter of the second order (Butterworth): 3 decibels
     less at ``below``, 12 less for each octave under it, and 0.3 less an octave
-    above it. A steeper filter, or one that also works backwards in time, ripples around a strong
-    hit. That cannot be heard, but it hides weaker hits from the analysis.
+    above it. A steeper filter, or one that also works backwards in time,
+    ripples around a strong hit. That cannot be heard, but it hides weaker hits
+    from the analysis.
     """
-    place = 1j * fft.rfftfreq(len(audio), 1 / audio.sample_rate) / below
+    count = size = len(audio)
+    data = audio.data - audio.data.mean(axis=0)
+    steps = np.abs(np.diff(data, axis=0)).max(axis=1)
+    jump = np.abs(data[0] - data[-1]).max()
+    if len(steps) and jump > 2 * np.percentile(steps, 99):
+        # The filter has faded by 150 decibels after 4 periods of ``below``.
+        size = fft.next_fast_len(count + int(4 * audio.sample_rate / below), real=True)
+    place = 1j * fft.rfftfreq(size, 1 / audio.sample_rate) / below
     keep = place**2 / (place**2 + np.sqrt(2) * place + 1)
-    data = fft.irfft(fft.rfft(audio.data, axis=0) * keep[:, None], len(audio), axis=0)
+    data = fft.irfft(fft.rfft(data, size, axis=0) * keep[:, None], size, axis=0)[:count]
     out = Audio(data, audio.sample_rate, audio.bit_depth)
     out.metadata = dict(audio.metadata)
     return out
