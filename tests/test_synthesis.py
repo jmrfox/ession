@@ -10,7 +10,7 @@ from ession.circular import (
 from ession.imprint import (
     band_curves, common_spectrum, convolve_hits, evened, rebuild, transfer_envelope, vocode,
 )
-from ession.resonance import Modes, Strike, find_modes, play, strike
+from ession.resonance import Modes, find_modes
 
 SR = 8000
 N = 8000
@@ -235,47 +235,9 @@ def test_modes_need_sound():
         find_modes(Audio(noise(n=100), SR))
 
 
-def test_tuning_keeps_the_ratios_and_can_make_them_harmonic():
+def test_tuning_keeps_the_ratios():
     moved = KNOWN.tuned(55)
     assert KNOWN.root == 110
     assert np.allclose(moved.frequencies, KNOWN.frequencies / 2)
-    ratios = KNOWN.tuned(55, harmonic=1).frequencies / 55
-    assert np.allclose(ratios, np.round(ratios))
     with pytest.raises(ValueError, match="more than 0"):
         KNOWN.tuned(0)
-
-
-def test_shaping_changes_length_and_brightness():
-    short = KNOWN.shaped(decay=0.5, longest=0.6)
-    assert short.decays.max() == 0.6 and short.decays[-1] == pytest.approx(0.2)
-    bright = np.abs(KNOWN.shaped(tilt=6.02).amplitudes / KNOWN.amplitudes)
-    assert bright[-1] == pytest.approx(2777 / 110)
-    assert np.allclose(np.abs(KNOWN.shaped(even=1).amplitudes), 1)
-
-
-def test_a_struck_bank_rings_at_its_modes_and_after_the_hit():
-    hits = np.zeros(N)
-    hits[2000] = 1
-    out = strike(loop(hits), KNOWN.shaped(longest=0.3))
-    assert out.data.shape == (N, 2)
-    assert share(out, 80, 140) + share(out, 280, 360) > 0.8
-    level = loudness(out.data[:, 0])
-    assert level[10] > 20 * level[9]
-
-
-def test_a_note_may_ring_over_the_end_of_the_loop():
-    exciter = Audio(np.r_[1.0, np.zeros(99)], SR)
-    out = play([Strike(0.9, 0.3, KNOWN, exciter)], 1.0, SR)
-    assert out.data.shape == (SR, 2)
-    level = loudness(out.data[:, 0])
-    assert level[:8].min() > 0.05  # the first 0.2 seconds
-    assert level[12:35].max() < 1e-9
-    assert np.abs(out.data[0] - out.data[-1]).max() < 0.5
-
-
-def test_every_note_has_the_same_level():
-    exciter = Audio(noise(n=400), SR)
-    out = play([Strike(i * 0.5, 0.45, KNOWN.tuned(f), exciter) for i, f in enumerate([55, 220])],
-               1.0, SR, width=0)
-    first, second = out.data[:4000], out.data[4000:]
-    assert np.std(first) == pytest.approx(np.std(second), rel=0.05)

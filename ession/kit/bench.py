@@ -82,7 +82,8 @@ class Bench:
         self.memo = Memo(250_000_000)
         self._kept: OrderedDict[tuple, object] = OrderedDict()
 
-    def _keep(self, key: tuple, make: Callable[[], object], most: int = 10):
+    def keep(self, key: tuple, make: Callable[[], object], most: int = 10):
+        """The result of ``make``, or the one that was kept under ``key``."""
         if key not in self._kept:
             self._kept[key] = make()
         self._kept.move_to_end(key)
@@ -96,7 +97,7 @@ class Bench:
         def read():
             with material_file(self.folder, name).open("rb") as file:
                 return folded(pickle.load(file), self.tempo)  # written by this program itself
-        return self._keep(("material", name), read)
+        return self.keep(("material", name), read)
 
     def _times(self, m: Material, slow: int) -> float:
         """The speed at which a structural recording is played."""
@@ -178,7 +179,7 @@ class Bench:
 
         key = ("pieces", name, repr(settings.cut), slow, part,
                seed if settings.cut.method == "grains" else 0)
-        return self._keep(key, make)
+        return self.keep(key, make)
 
     def slice_settings(self, values: dict, bars: int, seed: int) -> SliceSettings:
         out = SliceSettings(tempo=self.tempo, bars=bars, variations=1, seed=seed)

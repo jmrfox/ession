@@ -194,7 +194,9 @@ def use_all() -> None:
         "istft": (lambda x: librosa.istft(librosa.stft(x, n_fft=512), n_fft=512, length=len(x)), floats, {}),
         "window_sumsquare": (lambda x: librosa.filters.window_sumsquare(window="hann", dtype=x.dtype, **windows),
                              floats, {}),
-        "match_events": (lambda x: librosa.util.match_events(np.unique(x)[::9], np.unique(x)[::4]), (np.int64,), {}),
+        # Code for arrays without gaps in memory, as the search for hits has them, is separate from code for x[::9].
+        "match_events": (lambda x: librosa.util.match_events(np.unique(x)[::9].copy(), np.unique(x)[::4].copy()),
+                         (np.int64,), {}),
     }
     for name, (function, kinds, settings) in trials.items():
         results = [np.asarray(function(whole.astype(kind), **settings)) for kind in kinds]

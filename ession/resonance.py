@@ -1,4 +1,4 @@
-"""Build instruments from the way a recording rings.
+"""Measure how a recording rings.
 
 A struck piece of metal rings at certain frequencies, and each of them fades
 at its own speed. One such frequency with its strength and fading time is
@@ -10,18 +10,18 @@ sound, such as a drum hit, roughly as the recorded object would.
 The modes of metal are *inharmonic*: they are not whole multiples of one
 frequency, as those of a string are. :meth:`Modes.tuned` moves all of them by
 the same factor, which changes the note and keeps this metallic character.
+
+:mod:`ession.instrument` plays the modes.
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 from scipy import fft
 
 from ession.audio import Audio
-from ession.circular import add_wrapped, convolve_loop
 
 
 @dataclass(frozen=True)
@@ -45,40 +45,15 @@ class Modes:
         """The frequency of the strongest mode, used as the note of the instrument.
 
         Strength here is the energy of the whole ringing. For an inharmonic
-        sound the note that a person hears can be another one, and a sound can
-        have a note at which it has no mode at all. :meth:`tuned` therefore
-        accepts another ``root``.
+        sound the note that a person hears can be another one.
         """
         return float(self.frequencies[np.argmax(np.abs(self.amplitudes) ** 2 * self.decays)])
 
-    def tuned(self, frequency: float, root: float | None = None, harmonic: float = 0.0) -> Modes:
-        """The same modes, moved so that ``root`` lies at ``frequency``.
-
-        ``harmonic`` from 0 to 1 also pulls each mode towards the nearest whole
-        multiple of ``frequency``. This makes the note clearer and the sound
-        less metallic. Modes far below the note are left where they fall.
-        """
+    def tuned(self, frequency: float) -> Modes:
+        """The same modes, all moved by one factor, so that the :attr:`root` lies at ``frequency``."""
         if frequency <= 0:
             raise ValueError(f"The frequency must be more than 0, not {frequency}")
-        moved = self.frequencies * frequency / (root or self.root)
-        nearest = np.maximum(np.round(moved / frequency), 1) * frequency
-        moved = np.where(moved > 0.5 * frequency, moved + harmonic * (nearest - moved), moved)
-        return Modes(moved, self.decays, self.amplitudes)
-
-    def shaped(
-        self, decay: float = 1.0, longest: float = np.inf, tilt: float = 0.0, even: float = 0.0
-    ) -> Modes:
-        """Change how long and how brightly the modes ring.
-
-        ``decay`` multiplies the fading times and ``longest`` limits them.
-        ``tilt`` in decibels per octave makes high modes stronger (above 0) or
-        weaker. ``even`` from 0 to 1 makes the strengths more equal.
-        """
-        size = np.abs(self.amplitudes)
-        gain = (self.frequencies / self.root) ** (tilt / 6.02)
-        gain = gain * (size / size.max()) ** -even
-        return Modes(self.frequencies, np.minimum(self.decays * decay, longest),
-                     self.amplitudes * gain)
+        return Modes(self.frequencies * frequency / self.root, self.decays, self.amplitudes)
 
     def response(self, sample_rate: int, seconds: float | None = None, width: float = 0.0
                  ) -> np.ndarray:
@@ -89,21 +64,18 @@ class Modes:
         """
         if seconds is None:
             seconds = float(self.decays.max())
-        length = max(1, round(seconds * sample_rate))
-        out = np.zeros((length, 2))
-        block = 1024
-        for number in np.argsort(self.frequencies):
-            if not 0 < self.frequencies[number] < 0.45 * sample_rate:
-                continue
-            speed = -3 * np.log(10) / self.decays[number] + 2j * np.pi * self.frequencies[number]
-            count = min(length, round(1.2 * self.decays[number] * sample_rate) + 1)
-            # Each block is the first one, turned and shrunk. This saves most of the work.
-            first = self.amplitudes[number] * np.exp(speed * np.arange(block) / sample_rate)
-            later = np.exp(speed * np.arange(-(-count // block)) * block / sample_rate)
-            wave = np.outer(later, first).real.ravel()[:count]
-            side = width * (1 if number % 2 else -1)
-            out[:count] += wave[:, None] * np.sqrt([1 - side, 1 + side])
-        return out
+        length, block = max(1, round(seconds * sample_rate)), 1024
+        used = np.flatnonzero((self.frequencies > 0) & (self.frequencies < 0.45 * sample_rate))
+        speed = -3 * np.log(10) / self.decays[used] + 2j * np.pi * self.frequencies[used]
+        # Each block of samples is the first one, turned and shrunk. This saves most of the work.
+        first = self.amplitudes[used, None] * np.exp(speed[:, None] * np.arange(block) / sample_rate)
+        later = np.exp(speed * np.arange(-(-length // block))[:, None] * block / sample_rate)
+        side = width * np.where(used % 2, -1, 1)
+        channels = []
+        for gain in (np.sqrt(1 - side), np.sqrt(1 + side)):
+            turned = later * gain
+            channels.append((turned.real @ first.real - turned.imag @ first.imag).ravel()[:length])
+        return np.stack(channels, axis=1)
 
 
 def _band_modes(signal: np.ndarray, rate: float, order: int) -> tuple[np.ndarray, np.ndarray]:
@@ -117,7 +89,17 @@ def _band_modes(signal: np.ndarray, rate: float, order: int) -> tuple[np.ndarray
     """
     rows = min(len(signal) // 2, 160)
     table = np.lib.stride_tricks.sliding_window_view(signal, rows).T
-    pattern, strength, _ = np.linalg.svd(table @ table.conj().T)
+    # This is table @ table.conj().T. Neighbours on a diagonal of it differ only by the first and
+    # the last product of their sums, so everything follows from the first row.
+    products = np.empty((rows, rows), dtype=complex)
+    products[0] = table[0] @ table.conj().T
+    products[:, 0] = products[0].conj()
+    head, tail = signal[: rows - 1], signal[table.shape[1] :]
+    change = np.outer(tail, tail.conj()) - np.outer(head, head.conj())
+    for i in range(1, rows):
+        products[i, 1:] = products[i - 1, :-1] + change[i - 1]
+    strength, pattern = np.linalg.eigh(products)  # from the weakest to the strongest
+    strength, pattern = strength[::-1], pattern[:, ::-1]
     count = min(order, int(np.sum(strength > 1e-5 * strength[0])), rows - 1)
     pattern = pattern[:, :count]
     poles = np.linalg.eigvals(np.linalg.lstsq(pattern[:-1], pattern[1:], rcond=None)[0])
@@ -203,60 +185,3 @@ def find_modes(
     found.sort(key=lambda mode: -abs(mode[2]) ** 2 * mode[1] * mode[0])
     frequencies, decays, amplitudes = zip(*sorted(found[:count], key=lambda mode: mode[0]))
     return Modes(np.array(frequencies), np.array(decays), np.array(amplitudes))
-
-
-def strike(loop: Audio, modes: Modes, width: float = 0.5) -> Audio:
-    """Send a loop into the bank, so that its hits make the resonators ring.
-
-    The result has the typical level of the loop and contains only the
-    ringing. Mix some of the loop to it to keep the attacks. Drum loops are
-    strongest in the bass and hardly reach the high modes. To avoid a dull
-    result, even them out first with :func:`ession.imprint.evened`.
-    """
-    data = convolve_loop(loop.to_stereo().data, modes.response(loop.sample_rate, width=width))
-    level = np.sqrt(np.mean(data**2))
-    gain = np.sqrt(np.mean(loop.data**2)) / level if level > 0 else 1.0
-    return Audio(data * gain, loop.sample_rate, 32)
-
-
-@dataclass(frozen=True)
-class Strike:
-    """One note: what is struck, with which sound, and when.
-
-    ``start`` and ``length`` are in seconds. The ringing is faded out when the
-    length is over, within ``release`` seconds. ``gain`` multiplies the level.
-    """
-
-    start: float
-    length: float
-    modes: Modes
-    exciter: Audio
-    gain: float = 1.0
-    release: float = 0.05
-
-
-def play(notes: Sequence[Strike], seconds: float, sample_rate: int, width: float = 0.3) -> Audio:
-    """Play notes into a loop of ``seconds``. A note may ring over its end.
-
-    Every note is first brought to the same typical level, because banks
-    tuned to different notes answer the same sound with different strength.
-    """
-    out = np.zeros((round(seconds * sample_rate), 2))
-    for note in notes:
-        if note.exciter.sample_rate != sample_rate:
-            raise ValueError("The exciter needs the sample rate of the result")
-        count, fade = round(note.length * sample_rate), max(1, round(note.release * sample_rate))
-        total = count + fade
-        exciter = note.exciter.to_stereo().data[:total]
-        response = note.modes.response(
-            sample_rate, min(total / sample_rate, float(note.modes.decays.max())), width)
-        size = fft.next_fast_len(len(exciter) + len(response), real=True)
-        sound = fft.irfft(
-            fft.rfft(exciter, size, axis=0) * fft.rfft(response, size, axis=0), size, axis=0
-        )[:total]
-        ramp = min(fade, len(sound))
-        sound[-ramp:] *= np.cos(np.linspace(0, np.pi / 2, ramp))[:, None] ** 2
-        level = np.sqrt(np.mean(sound**2))
-        if level > 0:
-            add_wrapped(out, sound * note.gain / level, round(note.start * sample_rate))
-    return Audio(out, sample_rate, 32)

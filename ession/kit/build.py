@@ -30,11 +30,13 @@ from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import halfway, listen
 from ession.kit.bench import Bench, material_file
-from ession.kit.choose import BASS_LOW, Measured, audible, choose, measure, slow_copy
+from ession.kit.choose import BASS_LOW, Measured, audible, choose, is_bass, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
 MOST_SOUNDS = 120
+USUAL_MOST = 60
+"""The largest number of sounds if no number is typed."""
 """The largest number of sounds in one project."""
 
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -93,8 +95,23 @@ class KitSettings:
             raise ValueError("The number of processes must be 0 (automatic) or more")
 
     def count(self, files: int) -> int:
-        """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most."""
-        return self.sounds or min(60, max(40, round(16 + 1.8 * files)))
+        """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most.
+
+        The automatic number does not contain the instruments (:meth:`shares`).
+        """
+        return self.sounds or min(USUAL_MOST, max(40, round(16 + 1.8 * files)))
+
+    def shares(self, files: int, groups: tuple[str, ...]) -> dict[str, int]:
+        """How many sounds each of the groups gets.
+
+        With the automatic number, instruments come on top, one for every nine other
+        sounds. If the total would pass :data:`USUAL_MOST`, the other groups give way.
+        """
+        count, recorded = self.count(files), tuple(g for g in groups if g != "instruments")
+        if self.sounds or not recorded or recorded == groups:
+            return shares(count, groups)
+        count = min(count, USUAL_MOST * 9 // 10)
+        return {**shares(count, recorded), "instruments": round(count / 9)}
 
 
 # ── Work that runs in other processes ───────────────────────────
@@ -184,7 +201,7 @@ def _attempt(job: _MakeJob) -> _Made:
             if name not in slow:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
-        if job.test and recipe.group == "bass" and not found.problem and found.low < BASS_LOW:
+        if job.test and is_bass(recipe) and not found.problem and found.low < BASS_LOW:
             found.problem = "it is not low enough for a bass"
         files = {}
         if not found.problem:
@@ -374,24 +391,35 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
         with Crew(s.workers, progress) as crew:
             heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
             tempo, origin = listen.choose_tempo(heard, s.tempo)
-            count = s.count(len(heard))
-            planner = Planner(heard, s.bars, s.wild, s.seed)
+            planner = Planner(heard, s.bars, s.wild, s.seed, tempo=tempo)
             groups = tuple(g for g in s.groups if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items()))
             remarks = _remarks(heard, [g for g in s.groups if g not in groups])
             if not groups:
                 raise ValueError(" ".join(remarks))
-            wanted = shares(count, groups)
-            needed = [h.name for h in heard]
-            recipes = draw_plan(planner, wanted, needed)
-            made = _make_all(crew, recipes, 0, work, tempo, rate, progress, 0.2, 0.8)
-            kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
-            missing = [n for n in needed if not any(n in recipes[i].sources for i in kept)]
-            if len(kept) < count or missing:  # a second, smaller round
-                short = Counter(wanted) - Counter(recipes[i].group for i in kept)
-                more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1), dict(short), missing, 2.0, 4)
-                made += _make_all(crew, more, len(recipes), work, tempo, rate, progress, 0.8, 0.93)
-                recipes += more
-                kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
+            wanted = s.shares(len(heard), groups)
+            recorded = tuple(g for g in groups if g != "instruments")
+            # Instruments are planned and chosen alone, so the other sounds are the same with and without them.
+            parts = [{g: wanted[g] for g in recorded}, {g: wanted[g] for g in groups if g not in recorded}]
+            recipes, made, kept, dropped = [], [], [], {}
+            for number, part in enumerate(parts):
+                if not part:
+                    continue
+                needed = [h.name for h in heard] if number == 0 or not recorded else []
+                start, end = ((0.2, 0.8 if parts[1] else 0.93), (0.8 if recorded else 0.2, 0.93))[number]
+                first, turn = len(recipes), start + 0.85 * (end - start)
+                own = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 2 * number, tempo), part, needed)
+                done = _make_all(crew, own, first, work, tempo, rate, progress, start, turn)
+                good, bad = _choose(own, done, part, needed, planner.structure)
+                missing = [n for n in needed if not any(n in own[i].sources for i in good)]
+                if len(good) < sum(part.values()) or missing:  # a second, smaller round
+                    short = Counter(part) - Counter(own[i].group for i in good)
+                    more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 2 * number + 1, tempo), dict(short), missing, 2.0, 4)
+                    done += _make_all(crew, more, first + len(own), work, tempo, rate, progress, turn, end)
+                    own += more
+                    good, bad = _choose(own, done, part, needed, planner.structure)
+                recipes, made = recipes + own, made + done
+                kept += [first + i for i in good]
+                dropped |= {first + i: why for i, why in bad.items()}
         if not kept:
             reasons = Counter(dropped.values()).most_common(3)
             raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
@@ -418,6 +446,12 @@ def _remarks(heard: list[Heard], impossible: list[str]) -> list[str]:
     out = [f"{h.name} has no steady rhythm that can be measured with certainty. Its hits keep their order and "
            "times, but it is not fitted to the tempo, and its hits need not fall on the beats of the project."
            for h in marked if not listen.steady(h)]
+    if "instruments" in impossible and len(marked) < len(heard):
+        rings = [h.name for h in marked if any(h.rings.values())]
+        out.append("No recording rings clearly enough to be played as an instrument, so the group Instrument is left out."
+                   if not rings else "The group Instrument is left out, because only structural recordings ring clearly: "
+                   f"{', '.join(rings)}.")
+        impossible = [g for g in impossible if g != "instruments"]
     if impossible:
         out.append("Every recording is structural. These groups need another recording and are left out: "
                    f"{', '.join(GROUPS[g][0] for g in impossible)}.")

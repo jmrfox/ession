@@ -1,12 +1,12 @@
 # 21. Song kits
 
-Previous: [Imprinting](20-imprinting.md) · [Index](README.md)
+Previous: [Imprinting](20-imprinting.md) · [Index](README.md) · Next: [Instruments](22-instruments.md)
 
 ## The idea
 
 A **song kit** is one Audacity project with many different sounds, made from a folder of your own recordings. You choose the folder and press one button. Then you open the project, and build a song from what you like. You do not have to tune anything, because ession makes more sounds than it needs, drops the bad ones and keeps a varied set.
 
-All sounds have one tempo and one sample rate. Every track starts at time 0 and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Nothing is added that does not come from your recordings.
+All sounds have one tempo and one sample rate. Every track starts at time 0 and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Every sound is made from your recordings. In one group, **Instrument**, the tones are calculated from tones that were measured in a recording (see below). You can leave this group out.
 
 ## Making one
 
@@ -34,7 +34,7 @@ uv run scripts/song_kit.py my_sounds --seed 2
 
 | Option | Meaning |
 | --- | --- |
-| `--sounds 40` | How many sounds, up to 120. Automatic gives 40 for up to 13 files, 52 for 20, and never more than 60. |
+| `--sounds 40` | How many sounds, up to 120. Automatic gives 40 for up to 13 files, 52 for 20, and never more than 60. The group **Instrument** adds about one ninth to this. If the total would then be above 60, the other groups get fewer sounds: at most 54, together with 6 instruments. If you type a number, it includes the instruments. |
 | `--tempo 140` | The project tempo in beats per minute (BPM). Automatic takes the tempo of the rhythmic recording that is nearest to the others, and prefers to slow the others down. A loop of 80 BPM also fits a project with 160, so the result can be twice or half of what you expect. |
 | `--bars 4` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Usual is 8. Single hits and fills are shorter, and sounds that break up or turn into another one last at least 8 bars. |
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
@@ -81,10 +81,25 @@ If no tempo is typed, the project takes it from the structural recordings. If th
 | Texture | `textures` | A sustained sound whose loudness follows a rhythm. |
 | Hit | `hits` | A single sound at the start of a bar. |
 | Change | `changes` | Fills, sounds that rise to a bar line, loops that break up bar by bar and return to order, and loops that turn into another sound and back. |
+| Instrument | `instruments` | A recording that rings, such as a bell or a spring, is played as drums, as a bass line, in chords, or is struck by another recording ([page 22](22-instruments.md)). |
 
 **Every sound starts at time 0 on its own track, and all tracks are muted**, because all of them at once would be far too loud. Release the mute button of the tracks that you want to hear, or press the solo button to hear one alone. The tracks are sorted by group and numbered within it. The credits of your recordings are in the metadata of the project.
 
 Every track is set to a similar loudness, and no sample is higher than 2 decibels below the largest possible value. **Limitation:** several tracks at once can still be too loud together, so lower them in Audacity. The two tracks of a pair are set separately, so their balance is yours to choose.
+
+## What is recorded and what is calculated
+
+In all groups except **Instrument**, you hear recorded sound that was cut, moved, repeated and changed by effects.
+
+In an **Instrument** track, ession first measures at which frequencies a recording rings. It then calculates new tones at these frequencies, and can move them to other notes. What strikes the tones is recorded: a hit of the recording itself or the sound of another recording. The notes of bass lines and chords are chosen by the program. If no other recording leads, the rhythm comes from a pattern generator. The name of the group stands at the start of each track name, for example *Instrument 02 springs, bass line*, so you can always tell these sounds from the others.
+
+Instruments also get the small change halfway. If a structural recording leads one, only *thin*, *filter* and *harshness* are used. With the automatic number of sounds, the instruments come on top. All other sounds are then the same with and without them, as long as the total stays at 60 or less. This is the case for up to 21 files.
+
+Only a recording that rings clearly is used, and this is measured. If there is none, the group is left out and the program says so. To make a project without calculated tones, remove the tick at **Instrument** on the page under **Which kinds of sounds**, or name only the other groups:
+
+```sh
+uv run scripts/song_kit.py my_sounds --groups drums,percussion,bass,imprints,pairs,textures,hits,changes
+```
 
 ## Making a sound again, or varying it
 

@@ -32,7 +32,9 @@ from typing import NamedTuple
 
 import numpy as np
 
+from ession.audio import Audio
 from ession.generators.euclidean import bjorklund
+from ession.instrument import Instrument, Rhythm, Tone, judge
 from ession.kit.bench import Bench
 from ession.kit.halfway import plan as plan_changes
 from ession.kit.listen import Heard
@@ -46,6 +48,7 @@ GROUPS = {
     "textures": ("Texture", 4, "textures and drones that move with a rhythm"),
     "hits": ("Hit", 6, "single hits"),
     "changes": ("Change", 8, "fills, transitions and loops that break up and return"),
+    "instruments": ("Instrument", 8, "recordings that ring, played with calculated tones"),
 }
 """For each group: the word in the track names, its usual share, and what it is."""
 
@@ -89,6 +92,10 @@ MIX = {
     "morph": Part("changes", 1, "sustained"),
     "fill": Part("changes", 1, "strike"),
     "swell": Part("changes", 0.8, "sustained"),
+    "instrument-drums": Part("instruments", 1, "ring-drums"),
+    "instrument-bass": Part("instruments", 1, "ring-bass"),
+    "instrument-chords": Part("instruments", 1, "ring-chords"),
+    "instrument-driven": Part("instruments", 1, "ring-driven"),
 }
 """What a kit consists of. Together with :data:`GROUPS`, this is the only
 place that decides how often each kind of sound occurs and which recordings
@@ -149,10 +156,11 @@ def unchanged(passage: float, tape: bool = False) -> dict:
 class Planner:
     """Draws recordings and settings for new recipes."""
 
-    def __init__(self, heard: list[Heard], bars: int, wild: float, seed: int, stream: int = 0) -> None:
+    def __init__(self, heard: list[Heard], bars: int, wild: float, seed: int, stream: int = 0,
+                 tempo: float = 120.0) -> None:
         self.heard = {h.name: h for h in heard}
         self.roles = {h.name: h.roles() for h in heard}
-        self.bars, self.wild, self.seed = bars, wild, seed
+        self.bars, self.wild, self.seed, self.tempo = bars, wild, seed, tempo
         self.stream, self.rng = stream, np.random.default_rng([seed, stream])
         self.uses: Counter = Counter()
         self.structure = [h.name for h in heard if h.structure]
@@ -202,6 +210,8 @@ class Planner:
         """Whether this kind of sound can be made at all, and from the recording ``name``."""
         if MIX[maker].share == 0 or not self.others and maker not in ORDERED:
             return False
+        if MIX[maker].group == "instruments":
+            return possible_instrument(self, maker, name)
         return name not in self.structure or not self.others or maker not in SINGLE or MIX[maker].role == "rhythm"
 
     def chance(self, share: float) -> bool:
@@ -732,6 +742,136 @@ def _swell(p: Planner) -> Recipe:
         "swell", f"{p.label(name)} rises", [name], p.one([2, 4]), start=p.loud_place(name),
         backwards=p.chance(0.6), pattern=[int(x) for x in bjorklund(p.one([5, 7, 8, 11]), 16)],
     )
+
+
+# ── Instruments ─────────────────────────────────────────────────
+#
+# The tones of these sounds are calculated from tones that were measured in a
+# recording (:mod:`ession.instrument`). They are a group of their own, so that a
+# person can always tell them from sounds that are recorded.
+
+
+def _leads(p: Planner, maker: str, name: str) -> bool:
+    """Whether a recording has enough clear hits for this way of playing. Chords and driving need none."""
+    if maker in ("instrument-chords", "instrument-driven"):
+        return True
+    # The search for hits also hears half a second on both sides of the loop, and needs 4 hits.
+    # The kit can play the recording more slowly than it was, at 0.7 times its speed or more.
+    bars = p.bars // 2 if p.bars >= 4 else p.bars  # the second half repeats the first one
+    return p.heard[name].clear_hits * (bars * 240 / p.tempo + 1) >= 6
+
+
+def possible_instrument(p: Planner, maker: str, name: str | None) -> bool:
+    if not any(p.roles[n][MIX[maker].role] > 0 for n in p.others):
+        return False
+    if name in p.structure:
+        return _leads(p, maker, name)
+    return name is None or p.roles[name][MIX[maker].role] > 0
+
+
+def _spread(p: Planner, names: list[str], role: str, purpose: str) -> str:
+    """A recording for a role. One that this group used less often for the same purpose is much likelier."""
+    if p.wanted in names:
+        name, p.wanted = p.wanted, None
+    else:
+        weight = np.array([(1.0 if n in p.structure else p.roles[n][role] ** 2) / (1 + p.uses[purpose, n]) ** 2
+                           for n in names])
+        name = names[int(p.rng.choice(len(names), p=weight / weight.sum()))]
+    p.uses[purpose, name] += 1
+    p.uses[name] += 1
+    return name
+
+
+def _instrument(p: Planner, maker: str, word: str, tone: dict, other: float, **values) -> Recipe:
+    """Draw the recording that is played and the one that leads.
+
+    A structural recording leads in :data:`STRUCTURE_SHARE` of the cases, if
+    one has clear hits. Of the rest, or if none is marked, ``other`` is the share
+    in which another recording leads. Without a leader, a pattern gives the times.
+    """
+    role = MIX[maker].role
+    marked = [n for n in p.structure if _leads(p, maker, n)]
+    must_lead = p.wanted in marked
+    name = _spread(p, [n for n in p.others if p.roles[n][role] > 0], role, "played")
+    free = [n for n in p.others if n != name and _leads(p, maker, n)]
+    leader = None
+    if marked and (must_lead or p.chance(STRUCTURE_SHARE)):
+        leader = _spread(p, marked, "rhythm", "leads")
+    elif free and p.chance(other):
+        leader = _spread(p, free, "rhythm", "leads")
+    elif maker == "instrument-driven":  # it cannot do without
+        leader = _spread(p, marked or [name], "rhythm", "leads")
+    values |= {"tone": {k: p.between(*v) for k, v in tone.items()}}
+    title = f"{p.label(name)}, {word}"
+    if not leader:
+        return p.recipe(maker, title, [name], **values)
+    values.pop("pattern", None)
+    title += f" {p.label(leader)}" if maker == "instrument-driven" else f" on {p.label(leader)}"
+    return p.recipe(maker, title, [leader, name], own=p.drums(leader)[0], **values)
+
+
+def _played(bench: Bench, r: Recipe) -> tuple[Instrument, Tone, Audio | None]:
+    name = r.sources[-1]
+
+    def measured():
+        audio = bench.material(name).audio
+        return Instrument.from_recording(audio, bench.rate, judge(audio))
+
+    leader = None
+    if len(r.sources) > 1:
+        leader = Audio(bench.track(r.sources[0], r.values["own"], r.bars, r.seed), bench.rate, 32)
+    return bench.keep(("instrument", name), measured), Tone(**r.values["tone"]), leader
+
+
+def _make_line(way: str) -> Callable:
+    """Drums or a bass line: single notes at the hits of a leader, or of a pattern."""
+    def make(bench: Bench, r: Recipe) -> dict[str, np.ndarray]:
+        instrument, tone, leader = _played(bench, r)
+        rhythm = Rhythm.from_loop(leader) if leader else Rhythm.from_pattern(
+            bench.step, r.bars, bench.rate, r.seed, **r.values["pattern"])
+        return {"": getattr(instrument, way)(rhythm.thinned(r.values["share"]), tone, r.seed).data}
+    return make
+
+
+@sound("instrument-drums", _make_line("drums"))
+def _instrument_drums(p: Planner) -> Recipe:
+    return _instrument(
+        p, "instrument-drums", "drums", other=0.5, share=p.between(0.6, 1),
+        tone={"brightness": (0.6, 0.85), "roughness": (0.4, 0.8), "attack": (0.3, 0.8), "decay": (0.15, 0.6)},
+        pattern={"style": p.one(["breakbeat", "techno"]), "density": p.between(0.3, 0.7)})
+
+
+@sound("instrument-bass", _make_line("bass"))
+def _instrument_bass(p: Planner) -> Recipe:
+    return _instrument(
+        p, "instrument-bass", "bass line", other=0.5, share=p.between(0.3, 0.8),
+        tone={"brightness": (0.5, 0.75), "roughness": (0.6, 0.95), "attack": (0.3, 0.7), "decay": (0.4, 1.2)},
+        pattern={"style": "euclid", "pulses": p.one([3, 5, 7, 9])})
+
+
+def _make_chords(bench: Bench, r: Recipe) -> dict[str, np.ndarray]:
+    instrument, tone, leader = _played(bench, r)
+    return {"": instrument.chords(r.bars * bench.bar, tone, r.seed, r.values["changes"], leader).data}
+
+
+@sound("instrument-chords", _make_chords)
+def _instrument_chords(p: Planner) -> Recipe:
+    changes = p.one([1, 2, 4])
+    return _instrument(
+        p, "instrument-chords", "drone" if changes == 1 else "chords", other=0.3, changes=changes,
+        tone={"brightness": (0.45, 0.75), "roughness": (0.25, 0.6), "attack": (0, 0.6), "decay": (3, 9)})
+
+
+def _make_driven(bench: Bench, r: Recipe) -> dict[str, np.ndarray]:
+    instrument, tone, leader = _played(bench, r)
+    return {"": instrument.driven(leader, tone, r.seed, r.values["follow"]).data}
+
+
+@sound("instrument-driven", _make_driven)
+def _instrument_driven(p: Planner) -> Recipe:
+    return _instrument(
+        p, "instrument-driven", "struck by", other=1.0, follow=p.between(0.4, 0.8),
+        tone={"brightness": (0.6, 0.85), "roughness": (0.4, 0.8), "attack": (0.2, 0.7), "decay": (0.2, 1.2)})
 
 
 # ── A whole plan ────────────────────────────────────────────────
