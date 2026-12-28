@@ -877,7 +877,8 @@ def render_interaction(
         elif audible[i] < INAUDIBLE:
             warnings.append(
                 f"Track {LABELS[i]} is practically inaudible in the mix, because the other tracks "
-                "cover it. Its own file is not affected. To hear it in the mix, raise Make room (room)."
+                "cover it. Its own file is not affected. To hear it in the mix, "
+                + ("raise Make room (room)." if s.room < 1 else "raise its volume or lower the others.")
             )
     active = s.active()
     style = " + ".join(NAMES[a] for a in active) or "no interaction"

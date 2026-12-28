@@ -254,7 +254,8 @@ def recipe_controls(start: dict, open_first: bool = True) -> dict[str, gr.compon
         slider("treat.harshness", "Harshness of the whole track", -1, 1, 0.05,
                "Above 0 adds overtones, mostly between 1500 and 6000 hertz. Below 0 lowers the "
                "harsh range. It cannot undo distortion that is already in the recording. The "
-               "loudness stays the same.")
+               "loudness of the track stays the same. As always, the highest peak then sets the "
+               "volume of the whole result.")
     with gr.Accordion("What to do to each piece (nothing by default)", open=False):
         choice("treat.fit", "If a piece is longer or shorter than the time until the next one", FITS)
         slider("treat.transpose", "Move all pieces (semitones)", -48, 48, 1, "12 is one octave.")
