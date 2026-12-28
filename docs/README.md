@@ -36,6 +36,7 @@ This guide explains every feature of `ession` in two ways at once: as a tool for
 19. [Audacity projects](19-audacity-projects.md): one file with a set of tracks, to open and mix in Audacity.
 20. [Imprinting](20-imprinting.md): one recording shapes the sound of another, in five ways.
 21. [Song kits](21-song-kits.md): one Audacity project full of different sounds, from a folder of recordings.
+22. [Instruments](22-instruments.md): play a recording that rings as drums, bass or chords.
 
 If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 and 15 first. If you want loops at once, start with page 16 (in the browser) or page 15 (with one command).
 
@@ -49,6 +50,7 @@ If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 
 | cut up a drum loop or a bass line and reorder it | [15](15-loop-lab.md), [16](16-loop-lab-page.md) |
 | let two recordings act on each other | [18](18-two-recordings.md), [16](16-loop-lab-page.md#two-recordings) |
 | give one sound the rhythm and tone colour of another | [20](20-imprinting.md) |
+| play a bell, a spring or an alarm like an instrument | [22](22-instruments.md) |
 | use a recording that has no steady tempo | [18](18-two-recordings.md#two-tempos) |
 | hear every layer of a mix, or make a mix less crowded or harsher | [18](18-two-recordings.md#audible-less-crowded-softer-or-harsher) |
 | mix my sounds or loops in Audacity | [19](19-audacity-projects.md) |

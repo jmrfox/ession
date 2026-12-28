@@ -1,6 +1,6 @@
 # 21. Song kits
 
-Previous: [Imprinting](20-imprinting.md) · [Index](README.md)
+Previous: [Imprinting](20-imprinting.md) · [Index](README.md) · Next: [Instruments](22-instruments.md)
 
 ## The idea
 

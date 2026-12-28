@@ -560,8 +560,8 @@ class Instrument:
     def bass(self, rhythm: Rhythm, tone: Tone | None = None, seed: int = 0) -> Audio:
         """A line of low notes at the times of a rhythm. Each note ends where the next one starts.
 
-        The lowest note is the instrument's own note, moved by whole octaves to
-        between 41 and 82 hertz. It is not tuned to other sounds.
+        The line is built around the instrument's own note, moved by whole octaves
+        to between 41 and 82 hertz. It is not tuned to other sounds.
         """
         self._check(rhythm)
         tone, rng = tone or DEFAULTS["bass"], np.random.default_rng([seed, 3])
