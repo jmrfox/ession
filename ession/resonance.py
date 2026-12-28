@@ -89,7 +89,17 @@ def _band_modes(signal: np.ndarray, rate: float, order: int) -> tuple[np.ndarray
     """
     rows = min(len(signal) // 2, 160)
     table = np.lib.stride_tricks.sliding_window_view(signal, rows).T
-    pattern, strength, _ = np.linalg.svd(table @ table.conj().T)
+    # This is table @ table.conj().T. Neighbours on a diagonal of it differ only by the first and
+    # the last product of their sums, so everything follows from the first row.
+    products = np.empty((rows, rows), dtype=complex)
+    products[0] = table[0] @ table.conj().T
+    products[:, 0] = products[0].conj()
+    head, tail = signal[: rows - 1], signal[table.shape[1] :]
+    change = np.outer(tail, tail.conj()) - np.outer(head, head.conj())
+    for i in range(1, rows):
+        products[i, 1:] = products[i - 1, :-1] + change[i - 1]
+    strength, pattern = np.linalg.eigh(products)  # from the weakest to the strongest
+    strength, pattern = strength[::-1], pattern[:, ::-1]
     count = min(order, int(np.sum(strength > 1e-5 * strength[0])), rows - 1)
     pattern = pattern[:, :count]
     poles = np.linalg.eigvals(np.linalg.lstsq(pattern[:-1], pattern[1:], rcond=None)[0])
