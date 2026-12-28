@@ -49,9 +49,9 @@ uv run scripts/song_kit.py my_sounds --seed 2
 A loop of 8 bars holds 4 bars and their repetition with one small change, so that it does not tire the ear. With `--bars 4` each half has 2 bars, and shorter loops have no change. The seed chooses between these changes, and the list beside the project names the one of each sound under `halfway`:
 
 - **fill:** the end of the last bar becomes a short run of strong places of the loop.
-- **thin:** some weak hits are left out, sometimes in the first half, so that they come in halfway.
+- **thin:** some weak hits are left out, sometimes in the first half, so that they come in halfway. No loud sound is removed with them, and no silence lasts longer than three beats.
 - **exchange:** one or two pairs of pieces change places.
-- **filter:** the high or the low part of the sound goes away and returns.
+- **filter:** the high or the low part of the sound goes away and returns. No strong moment becomes more than 10 decibels quieter.
 - **harshness:** the sound becomes harsher and returns.
 - **gap:** silence of up to one beat before the loop starts again.
 
@@ -63,7 +63,7 @@ If the hits of a good drum loop are put into a new order, its rhythm often becom
 
 - **What stays.** The hits of a structural recording keep their order and the proportions of their distances in every sound. A bar starts where it starts in the recording. A shorter recording repeats whole, and of a longer one a continuous passage is used. **Limitation:** if the pitch is kept while the speed changes, the calculation can shift the start of a few hits. In a test at 1.27 times the speed, 2 of 24 hits came 9 to 12 milliseconds late. **Limitation:** ession takes the first beat that it finds as the start of a bar. If the recording starts in the middle of a bar, its bars are shifted.
 - **What changes.** The recording is fitted to the project tempo, also at half or double speed. Its sound can become harsher or be filtered, and up to 40 percent of its weakest hits can be left out. Its hits can also be replaced by sounds of another recording at the same times. Two of the *Drums* are planned to stay close to the recording, and the first of them, "as it is", is always in the project.
-- **The second half.** Only the changes *thin*, *filter* and *harshness* are used, because they keep the strong hits, their order and their times. If the recording is long enough and is heard alone, its own next bars are used instead (`goes on` in the list). They may differ by up to 8 decibels from the first half.
+- **The second half.** Only the changes *thin*, *filter* and *harshness* are used, because they keep the strong hits, their order and their times. If the recording is long enough and is heard alone, its own next bars are used instead (`goes on` in the list). They may differ by up to 8 decibels from the first half, and the last bar may not be much louder or quieter than the first one. Otherwise the first half repeats with a small change.
 - **What it leads.** In about 70 percent of the plans that need a rhythm, a structural recording gives it: the others play its strong hits, are imprinted by it, or become louder and quieter with it. Several structural recordings share this role. The other plans do without them, for variety.
 - **What it is not used for.** It gives no single hits, fills or bass notes, because its pieces would then be heard in a new order. If you mark every file, the groups that need another recording are therefore left out, and the program says so.
 

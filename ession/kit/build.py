@@ -212,7 +212,9 @@ def _attempt(job: _MakeJob) -> _Made:
                 path = Path(job.folder) / f"sound{job.number}_{i}.wav"
                 sf.write(path, data, job.rate, subtype="FLOAT")
                 files[name] = str(path)
-        not_low = [n for n, share in found.lows.items() if n.startswith("low ") and share < BASS_LOW]
+        # The kit itself calls the second track of these pairs low. Other names come from the files.
+        second = list(tracks)[1:] if recipe.maker in ("pair-low", "pair-opened") else []
+        not_low = [n for n in second if found.lows.get(n, 1) < BASS_LOW]
         return _Made(found, files, found.problem, halfway=changes, not_low=not_low)
     except Exception as err:
         return _Made(None, {}, f"it could not be made ({err or type(err).__name__})")
@@ -506,7 +508,9 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
         numbers[group] += 1
         own = []
         for text in made.not_low:
-            recipe.title = recipe.title.replace(text, text.removeprefix("low "))
+            before, found, after = recipe.title.rpartition(f" {text}")
+            if found:
+                recipe.title = f"{before} {text.removeprefix('low ')}{after}"
         for i, (part, file) in enumerate(made.files.items()):
             letter = "abcdefgh"[i] if len(made.files) > 1 else ""
             part = part.removeprefix("low ") if part in made.not_low else part
