@@ -7,7 +7,7 @@ from test_looplab import SR, drum_loop
 
 from ession import Audio
 from ession.circular import Memo, filter_loop
-from ession.imprint import fill_missing
+from ession.imprint import convolve_hits, fill_missing, vocode
 from ession.looplab import cli
 from ession.looplab.cutting import CutSettings, cut, prepare
 from ession.looplab.imprinting import (
@@ -15,11 +15,17 @@ from ession.looplab.imprinting import (
     METHODS,
     USES,
     ImprintSettings,
+    _strikes,
     densest,
     passage,
     without_excluded,
 )
-from ession.looplab.interaction import InteractionSettings, apply_preset, make_interactions
+from ession.looplab.interaction import (
+    InteractionSettings,
+    apply_preset,
+    make_interactions,
+    prepare_recordings,
+)
 from ession.looplab.interaction_output import write_interactions
 from ession.looplab.project import save_project
 
@@ -261,3 +267,212 @@ def test_command_line(tmp_path):
     sweep = ["--preset", "imprint-bands", "--sweep", "imprint.shift", "0", "6", "--variations", "3"]
     assert cli.main([*words, *sweep]) == 0
     assert len(list((tmp_path / "out").glob("*_mix.wav"))) == 3
+
+
+def test_many_narrow_bands_treat_the_loop_as_a_circle():
+    """Starting both loops at another place only moves the result."""
+    t = np.arange(2 * SR) / SR
+    tone = np.sin(2 * np.pi * 63 * t) + 0.3 * np.sin(2 * np.pi * 440 * t)
+    hits = np.random.default_rng(1).normal(0, 0.3, len(t)) * np.exp(-(t % 0.5) / 0.05)
+    move = len(t) // 2 + 11
+
+    def made(shift, smoothing):
+        carrier, leader = (Audio(np.roll(np.stack([x, x], 1), shift, axis=0), SR) for x in (tone, hits))
+        return np.roll(vocode(carrier, leader, 100, smoothing).data, -shift, axis=0)
+
+    here, there = made(0, 0.004), made(move, 0.004)
+    assert np.abs(here - there).max() < 0.1 * np.sqrt(np.mean(here**2))
+
+
+@pytest.mark.parametrize("method", [m for m in METHODS if m != "hits"])
+def test_a_silent_passage_stays_silent_and_is_not_amplified(method, drums):
+    """Cleaning on loading leaves inaudible traces in digital silence."""
+    data = np.zeros(6 * SR)
+    data[: 2 * SR] = np.random.default_rng(1).normal(0, 0.2, 2 * SR)
+    other = cut(prepare(Audio(data, SR), "m", timing="none"), CutSettings("hits"))
+    m = one([drums, other], only("imprint", method=method, sound="passage", find=False,
+                                 position=1.0, length=1.0))
+    assert not m.tracks[1].any()
+    assert any("Track B is silent" in w for w in m.warnings)
+
+
+def test_a_passage_is_also_silent_if_the_loud_pieces_are_excluded(drums):
+    """The traces of the loud pieces must not be compared with each other."""
+    rng, data = np.random.default_rng(1), np.zeros(6 * SR)
+    data[:SR] = rng.normal(0, 0.5, SR)
+    data[2 * SR : 2 * SR + 4000] = rng.normal(0, 2e-4, 4000)
+    other = cut(prepare(Audio(data, SR), "m", tempo=120), CutSettings("beats"))
+    settings = only("imprint", sound="passage", find=False, position=1.0, length=1.0)
+    settings.recordings[1].excluded = tuple(i for i, p in enumerate(other.pieces) if p.start < SR)
+    m = one([drums, other], settings)
+    assert not m.tracks[1].any()
+    assert any("Track B is silent" in w for w in m.warnings)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_no_energy_that_is_too_low_to_hear_is_made(method, drums, tones):
+    x = one([drums, tones], only("imprint", method=method, sound="passage", bands=100)).mix[:, 0]
+    power, lines = np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1 / SR)
+    assert power[lines < 15].sum() < 1e-3 * power.sum()
+
+
+def test_strikes_of_a_passage_ring_on_and_do_not_repeat_each_other():
+    """Two hits 0.2 seconds apart count as one strike, which rings over the second."""
+    data = np.zeros(4 * SR)
+    for start in (0.5, 0.7, 2.0, 3.0):
+        i = int(start * SR)
+        data[i:] += np.random.default_rng(i).normal(0, 0.3, len(data) - i) * np.exp(
+            -np.arange(len(data) - i) / (0.06 * SR))
+    metal = cut(prepare(Audio(data, SR), "metal", timing="none"), CutSettings("hits"))
+    settings = only("imprint", method="hits", sound="passage", decay=0.8)
+    recording = prepare_recordings([metal, metal], settings)[1]
+    rings = _strikes(recording, [], settings.imprint)
+    starts = [p.start / SR for p in metal.pieces]
+    assert sum(abs(s - 0.5) < 0.03 or abs(s - 0.7) < 0.03 for s in starts) == 2
+    assert max(len(r) for r in rings) == round(0.8 * SR)
+    assert len(rings) == 3
+    # It stops where an excluded piece begins.
+    recording.settings.excluded = (next(i for i, s in enumerate(starts) if abs(s - 0.7) < 0.03),)
+    recording.allowed = [i for i in recording.allowed if i not in recording.settings.excluded]
+    first = _strikes(recording, [], settings.imprint)[0]
+    assert len(first) == pytest.approx(0.2 * SR, abs=0.03 * SR)
+
+
+def test_only_controls_with_an_effect_can_change_in_steps():
+    settings = InteractionSettings()
+    apply_preset(settings, "imprint-bands")
+    settings.compare, settings.variations = "sweep", 2
+    for name, works in (("shift", True), ("length", True), ("decay", False), ("position", False)):
+        settings.sweep = f"imprint.{name}"
+        if works:
+            settings.validate()
+        else:
+            with pytest.raises(ValueError, match="no effect"):
+                settings.validate()
+    settings.imprint.find = False
+    settings.sweep = "imprint.position"
+    settings.validate()
+
+
+# ── Together with thin, choke, harshness and make room ───────────
+
+
+def together(sets, method, sound="track", keep=False, **values):
+    settings = only("imprint", method=method, sound=sound, keep=keep)
+    for name, value in values.items():
+        settings.set(name.replace("__", "."), value)
+    return one(sets, settings)
+
+
+def brightness(x):
+    power = (np.abs(np.fft.rfft(np.asarray(x, dtype=float), axis=0)) ** 2).sum(axis=1)
+    hz = np.fft.rfftfreq(len(x), 1 / SR)
+    return power[(hz > 2000) & (hz < 9000)].sum() / power.sum()
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_muted_leader_is_not_called_inaudible(method, bursts, tones):
+    m = together([bursts, tones], method, "passage")
+    assert not m.warnings and not m.tracks[0].any()
+    heard = m.description.split("In the mix:")[1]
+    assert "B clearly audible" in heard and "A " not in heard
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_harshness_of_the_follower_is_heard_in_the_imprint(method, bursts, tones):
+    """It comes after the imprint, which would otherwise even it out."""
+    for sound in ("track", "passage"):
+        soft, plain, harsh = (
+            together([bursts, tones], method, sound, b__treat__harshness=h).tracks[1]
+            for h in (-1, 0, 1)
+        )
+        soft, plain, harsh = (b / (1 - b) for b in map(brightness, (soft, plain, harsh)))
+        assert harsh > 1.2 * plain and soft < 0.9 * plain, sound
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_harshness_of_the_leader_reaches_its_track_and_the_imprint(method, bursts, tones):
+    plain = together([bursts, tones], method, keep=True)
+    harsh = together([bursts, tones], method, keep=True, a__treat__harshness=1)
+    assert brightness(harsh.tracks[0]) > 1.05 * brightness(plain.tracks[0])
+    assert not np.allclose(harsh.tracks[1], plain.tracks[1], atol=1e-3)
+    assert np.allclose(np.sum(harsh.tracks, axis=0, dtype=float), harsh.mix)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_leaving_out_hits_of_the_leader_thins_the_imprint(method, bursts, tones):
+    full = together([bursts, tones], method, "passage")
+    few = together([bursts, tones], method, "passage", a__order__thin=0.6)
+    assert len(few.events[0]) < len(full.events[0])
+    quiet = [np.mean(loudness(m.tracks[1]) < 0.2 * loudness(m.tracks[1]).max()) for m in (full, few)]
+    assert quiet[1] > quiet[0]
+    assert not few.warnings
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_thin_and_choke_of_the_follower(method, bursts, drums):
+    """They act on a follower's track. A passage has no hits, so a warning says so."""
+    for name, value in (("b__order__thin", 0.7), ("b__treat__choke", 1.0)):
+        plain, changed = (
+            together([bursts, drums], method, b__order__method="shuffle", b__order__change=1.0, tempo=200.0,
+                     **extra) for extra in ({}, {name: value})
+        )
+        assert np.isfinite(changed.mix).all() and changed.tracks[1].any()
+        assert not np.allclose(plain.tracks[1], changed.tracks[1], atol=1e-3), name
+        hidden = together([bursts, drums], method, "passage", **{name: value})
+        works = method == "hits" and name == "b__treat__choke"
+        assert bool(hidden.warnings) != works
+        if not works:
+            assert "of B cannot be heard" in hidden.warnings[0]
+
+
+def test_choke_stops_what_a_hit_rings_through():
+    """At 1, the ringing of a hit ends when the next one starts."""
+    loop = np.zeros((SR, 2))
+    loop[[0, SR // 2]] = 1.0
+    piece = Audio(np.random.default_rng(1).normal(0, 0.1, (SR * 3 // 4, 2)), SR)
+    click = Audio(np.ones((10, 2)), SR)
+    ends = []
+
+    def cut_off(sound, end):
+        ends.append(end)
+        return sound[:end]
+
+    def rest(shorten):
+        out = convolve_hits(Audio(loop, SR), [0, SR // 2], [piece, click], 5.0, 0.0, shorten).data
+        return np.abs(out[SR // 2 + 200 : SR * 7 // 10]).max()
+
+    assert rest(cut_off) < 1e-3 * rest(None)
+    assert len(ends) == 2 and abs(ends[0] - SR // 2) <= 0.003 * SR
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_make_room_changes_only_the_mix_that_is_played(method, drums, tones):
+    plain = together([drums, tones], method, keep=True, b__volume=-30.0)
+    room = together([drums, tones], method, keep=True, b__volume=-30.0, room=1.0)
+    for x, y in zip(plain.tracks, room.tracks):
+        assert np.array_equal(x, y)
+    assert not np.allclose(plain.mix, room.mix, atol=1e-3)
+    assert room.audible[1] > plain.audible[1]
+    # A muted track is no layer that needs room.
+    alone = together([drums, tones], method, room=1.0)
+    assert np.allclose(alone.mix, alone.tracks[1], atol=1e-6)
+
+
+def test_a_muted_harsh_leader_still_controls_loudness(bursts, tones):
+    settings = only("imprint", method="tone")
+    settings.control.on = True
+    settings.set("a.treat.harshness", 1.0)
+    settings.set("control.depth", 40)
+    m = one([bursts, tones], settings)
+    settings.control.on = False
+    assert match(m.tracks[1], one([bursts, tones], settings).tracks[1]) < 0.95
+
+
+@pytest.mark.parametrize("room", (0.0, 1.0))
+def test_no_peak_of_a_track_or_of_the_played_mix_is_too_high(room, drums, tones):
+    m = together([drums, tones], "tone", keep=True, b__volume=-30.0, room=room)
+    top = 10 ** (-1 / 20) + 1e-3
+    assert max(np.abs(x).max() for x in m.tracks) < top
+    assert np.abs(m.mix).max() < top
+    assert np.abs(np.sum(m.tracks, axis=0, dtype=float)).max() < top

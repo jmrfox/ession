@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import gradio as gr
 
-from ession.looplab.imprinting import METHOD_HELP, METHODS, SOUNDS, USES
+from ession.looplab.imprinting import METHOD_HELP, METHODS, SOUNDS, USES, ImprintSettings
 
 IMPRINT_SWEEPS = {
     "imprint.method": ("Imprint: method", None, None),
@@ -26,20 +26,22 @@ IMPRINT_SWEEPS = {
     "imprint.direction": ("Imprint: direction", None, None),
 }
 
-SPECIAL = tuple(dict.fromkeys(name for used in USES.values() for name in used))
+SPECIAL = (*dict.fromkeys(name for used in USES.values() for name in used), "find", "position", "length")
+"""Controls that are hidden while they have no effect."""
 
 
 def imprint_controls(start: dict, directions: dict[str, str]) -> dict[str, gr.components.Component]:
     """Draw the controls. Returns them by the names of the settings."""
     made: dict[str, gr.components.Component] = {}
     method = start["imprint.method"]
+    settings = ImprintSettings(**{key: start[f"imprint.{key}"] for key in ("method", "sound", "find")})
 
     def slider(name, label, low, high, step, info=None):
         name = f"imprint.{name}"
         short = name.partition(".")[2]
         made[name] = gr.Slider(
             low, high, start[name], step=step, label=label, info=info,
-            visible=short not in SPECIAL or short in USES[method],
+            visible=settings.has_effect(short),
         )
 
     with gr.Column(min_width=300), gr.Group():
@@ -92,22 +94,26 @@ def imprint_controls(start: dict, directions: dict[str, str]) -> dict[str, gr.co
             )
             made["imprint.find"] = gr.Checkbox(
                 start["imprint.find"], label="Find a loud passage with few pauses",
-                info="Otherwise the passage starts at the place below.",
+                info="Otherwise you choose where the passage starts.",
+                visible=settings.has_effect("find"),
             )
             slider("position", "Start of the passage", 0, 1, 0.01,
                    "0 is the start of the recording and 1 its end.")
             made["imprint.length"] = gr.Number(
                 start["imprint.length"], minimum=0, maximum=600,
-                label="Length of the passage (seconds)", info="0 is as long as the loop.",
+                label="Length of the passage (seconds)", info="0 is as long as the loop, or up to 60 seconds "
+                "if the leader is rebuilt from moments.", visible=settings.has_effect("length"),
             )
 
-    def show(chosen):
-        return [METHOD_HELP[chosen], *(gr.update(visible=name in USES[chosen]) for name in SPECIAL)]
+    def show(method, sound, find):
+        now = ImprintSettings(method=method, sound=sound, find=find)
+        return [METHOD_HELP[method], *(gr.update(visible=now.has_effect(name)) for name in SPECIAL)]
 
-    # "change" also reacts when a starting point sets the method.
-    made["imprint.method"].change(
-        show, made["imprint.method"], [help_text, *(made[f"imprint.{name}"] for name in SPECIAL)],
-        show_progress="hidden",
+    # "change" also reacts when a starting point sets the values.
+    deciding = [made[f"imprint.{name}"] for name in ("method", "sound", "find")]
+    gr.on(
+        [c.change for c in deciding], show, deciding,
+        [help_text, *(made[f"imprint.{name}"] for name in SPECIAL)], show_progress="hidden",
     )
     return made
 

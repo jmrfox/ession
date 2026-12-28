@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ession.audio import Audio
-from ession.circular import Memo, as_loop, without_rumble
+from ession.circular import Memo, as_loop, filter_loop
 from ession.imprint import (
     common_spectrum,
     convolve_hits,
@@ -32,7 +32,9 @@ from ession.imprint import (
     transfer_envelope,
     vocode,
 )
+from ession.looplab.analysis import rumble_filter
 from ession.looplab.slicer import Preset
+from ession.looplab.treatment import choked
 
 METHODS = {
     "tone": "Tone colour",
@@ -71,6 +73,10 @@ USES = {
 
 STRIKES = 8
 """Sounds of the follower that the hits of the leader take in turn."""
+
+APART = 0.25
+"""Strikes from a passage start at least so many seconds apart, because they
+ring on over the next hit and would otherwise contain the same sound."""
 
 LONGEST_MATERIAL = 60.0
 """Seconds of a recording that are searched for fitting moments."""
@@ -133,6 +139,18 @@ class ImprintSettings:
         if abs(self.shift) >= self.bands:
             raise ValueError("imprint.shift must be smaller than the number of bands")
 
+    def has_effect(self, name: str) -> bool:
+        """Whether a control changes anything together with the other settings."""
+        if any(name in used for used in USES.values()):
+            return name in USES[self.method]
+        if name == "find":
+            return self.sound == "passage"
+        if name == "position":
+            return self.sound == "passage" and not self.find
+        if name == "length":  # automatic strikes come from the whole recording
+            return self.sound == "passage" and not (self.method == "hits" and self.find)
+        return True
+
 
 def _preset(label: str, help: str, **values) -> Preset:
     return Preset(label, help, rhythm__on=False, match__on=False, control__on=False,
@@ -156,13 +174,13 @@ IMPRINT_PRESETS = {
         "Imprint: A is thrown into B",
         "Every hit of A rings through one of the eight loudest sounds of B. Try metal, springs or "
         "rooms as B.",
-        method="hits", sound="passage",
+        method="hits", sound="passage", evened=0.8,
     ),
     "imprint-moments": _preset(
         "Imprint: A is rebuilt from moments of B",
         "Short moments of B are added up until they resemble A. It works best if B is long and "
         "contains many different sounds.",
-        method="moments", sound="passage", evened=0.4,
+        method="moments", sound="passage", evened=0.1,
     ),
     "imprint-shared": _preset(
         "Imprint: what A and B share",
@@ -233,8 +251,22 @@ def passage(data: np.ndarray, rate: int, s: ImprintSettings, length: int) -> np.
     return data[start : start + length]
 
 
+def _audible(data: np.ndarray, rate: int) -> np.ndarray:
+    """A finished imprint without the part that is too low to be heard.
+
+    Recordings are cleaned when they are loaded, but the methods can create new
+    energy of this kind.
+    """
+    return filter_loop(data, rate, rumble_filter)
+
+
 def _strikes(recording, events, s: ImprintSettings) -> list[Audio]:
-    """The sounds of the follower that hits are thrown into, in time order."""
+    """The sounds of the follower that hits are thrown into, in time order.
+
+    From a track, each is one piece. From a passage, each rings on as it was
+    recorded, also over the next hit, until it has faded or an excluded piece
+    begins.
+    """
     pieces, rate = recording.pieces, recording.pieces.material.sample_rate
     audio = pieces.material.audio.data
     if s.sound == "track":
@@ -248,12 +280,22 @@ def _strikes(recording, events, s: ImprintSettings) -> list[Audio]:
             # Without a hit there, the piece that is heard at that moment.
             numbers = inside or [max(
                 (i for i in numbers if pieces.pieces[i].start <= first), default=numbers[0])]
-    numbers = sorted(numbers, key=lambda i: -recording.strength[i])[:STRIKES]
+    numbers = sorted(numbers, key=lambda i: -recording.strength[i])
+    if s.sound == "passage":
+        apart: list[int] = []
+        for i in numbers:
+            start = pieces.pieces[i].start
+            if all(abs(start - pieces.pieces[k].start) >= APART * rate for k in apart):
+                apart.append(i)
+        numbers = apart
+    borders = [pieces.pieces[i].start for i in recording.settings.excluded]
     count = max(1, round(s.decay * rate))
     out = []
-    for i in sorted(numbers):
+    for i in sorted(numbers[:STRIKES]):
         start = pieces.pieces[i].start
-        sound = audio[start : min(start + count, pieces.pieces[i].end)].copy()
+        end = pieces.pieces[i].end if s.sound == "track" else min(
+            (b for b in borders if b > start), default=len(audio))
+        sound = audio[start : min(start + count, end)].copy()
         if sound.any():
             fade = min(len(sound), round(0.01 * rate))
             sound[-fade:] *= np.linspace(1, 0, fade)[:, None]
@@ -273,18 +315,25 @@ def _imprint(
         """The sound of the follower: its track or a passage."""
         if s.sound == "track":
             return own
-        excluded = recording.settings.excluded
-        data = memo.get(
-            lambda: without_rumble(Audio(without_excluded(recording.pieces, excluded), rate)).data,
-            "recording", recording.pieces.material.audio.data, excluded,
-        )
-        return passage(data, rate, s, longest)
+        data = without_excluded(recording.pieces, recording.settings.excluded)
+        part = passage(data, rate, s, longest)
+        # Cleaning a recording leaves inaudible traces in its silent parts, about
+        # 100 decibels below the rest. They must not be raised to the level of
+        # the leader, so a passage 80 decibels below the recording counts as
+        # silent. Excluded pieces count here, because their traces remain.
+        whole = np.mean(recording.pieces.material.audio.data ** 2)
+        return part if np.mean(part**2) > 1e-8 * whole else np.zeros_like(part)
 
     if s.method == "hits":
         strikes = _strikes(recording, events, s)
         if not strikes or not starts:
             return np.zeros_like(leader)
-        return convolve_hits(evened(shape, s.evened / 2), starts, strikes, s.decay, s.evened).data
+        # What rings on is shortened like the pieces of any other track.
+        choke = recording.settings.treat.choke
+        return convolve_hits(
+            evened(shape, s.evened / 2), starts, strikes, s.decay, s.evened,
+            (lambda x, end: choked(x, end, choke, round(0.005 * rate))) if choke else None,
+        ).data
     if s.method == "moments":
         material = Audio(heard(round(LONGEST_MATERIAL * rate)), rate, 32)
         return rebuild(evened(shape, s.evened), material, together=s.together, memo=memo).data
@@ -309,33 +358,34 @@ def _starts(events, length: int, rate: int) -> list[int]:
 
 
 def imprint_tracks(
-    sound: list[np.ndarray], events: list[list], links: list[tuple[int, int]], recordings: list,
+    sound: list[np.ndarray], leading: list[np.ndarray], events: list[list], links: list[tuple[int, int]], recordings: list,
     s: ImprintSettings, memo: Memo,
 ) -> Imprinted:
     """Imprint the leaders on the followers. ``links`` are pairs of their numbers.
 
-    All tracks are read as they were before the imprint, so ``ab,ba`` has no
-    feedback. Several leaders of one follower are added up. The result gets
+    ``sound`` holds the tracks, and ``leading`` the same tracks with the
+    harshness of those that lead. All are read as they were before the imprint,
+    so ``ab,ba`` has no feedback. Several leaders of one follower are added up. The result gets
     the typical level of its leader, because it takes over the leader's part.
     """
-    out = Imprinted(list(sound))
+    out = Imprinted(list(leading))
     followers = {f for _, f in links}
     rate = recordings[0].pieces.material.sample_rate
     names = ("method", "sound", "find", "position", "length", *USES[s.method])
     used = tuple(getattr(s, name) for name in names)
-    clean = {
-        i: memo.get(lambda i=i: without_rumble(Audio(sound[i], rate, 32)).data, "track", sound[i])
-        for i in {i for link in links for i in link}
-    }
     for f in sorted(followers):
         leaders = [a for a, b in links if b == f]
-        leader = sum(clean[a] for a in leaders)
+        leader = sum(leading[a] for a in leaders)
         played = [e for a in leaders for e in events[a]]
         starts = _starts(played, len(leader), rate)
-        strikes = tuple(e.piece for e in events[f] if e.source == f) if s.method == "hits" else ()
-        own = clean[f] if s.sound == "track" else np.zeros(0)
+        strikes = ()
+        if s.method == "hits":
+            strikes = (recordings[f].settings.treat.choke,
+                       *(e.piece for e in events[f] if e.source == f))
+        own = sound[f] if s.sound == "track" else np.zeros(0)
         new = memo.get(
-            lambda: _imprint(leader, clean[f], recordings[f], starts, events[f], s, memo),
+            # The methods can create new energy that is too low to be heard.
+            lambda: _audible(_imprint(leader, sound[f], recordings[f], starts, events[f], s, memo), rate),
             "imprint", leader, own, f, recordings[f].settings.excluded, strikes, tuple(starts), used,
         )
         level = np.sqrt(np.mean(new**2))

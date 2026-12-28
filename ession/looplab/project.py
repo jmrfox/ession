@@ -20,9 +20,11 @@ import json
 import logging
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 
 from ession.audacity import EXTENSION, Track, write_project
+from ession.audio import Audio
 
 log = logging.getLogger("ession.looplab")
 
@@ -92,14 +94,23 @@ def save_project(
         before = f"v{entry['variation']} " if len(chosen) > 1 else ""
         own = [Track(before + name, files[layer], start=start) for layer, name in names.items()]
         if mix and "mix" not in names:
-            own.append(Track(f"{before}mix (muted)", files["mix"], start=start, muted=True))
+            own.append(Track(f"{before}mix (muted)", _plain_mix(entry, files), start=start, muted=True))
         tracks += own
-        infos = [sf.info(str(track.audio)) for track in own]
+        infos = [sf.info(str(track.audio)) for track in own if not isinstance(track.audio, Audio)]
         rate = rate or infos[0].samplerate
         start += max(info.frames / info.samplerate for info in infos)
     return write_project(
         path, tracks, chosen[0]["tempo_exact"], rate, project_tags(summary, chosen), overwrite
     )
+
+
+def _plain_mix(entry: dict, files: dict[str, Path]) -> Path | Audio:
+    """The sum of the tracks. The mix file is that, unless room was made in it
+    for listening, which must not get into a project."""
+    if not entry.get("settings", {}).get("room"):
+        return files["mix"]
+    tracks = [Audio.read(file) for layer, file in files.items() if layer != "mix"]
+    return Audio(np.sum([t.data for t in tracks], axis=0), tracks[0].sample_rate, 24)
 
 
 def choose(summary: dict, text: str) -> list[dict]:

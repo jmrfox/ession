@@ -312,6 +312,11 @@ them. `--sweep rhythm.share 0 1` changes one control in steps instead. A
 recording may have a steady tempo, a tempo that drifts, or none. The program
 suggests one of the three, and you decide. The suggestion can be wrong, above
 all for blurred recordings. The command line accepts up to eight recordings.
+
+Other settings leave out weak hits, shorten overlapping sounds, and make each
+recording harsher or softer. If one recording covers another, `--set room=0.5`
+lets you hear both in the mix. This is only for listening and does not change
+the separate tracks. All of these settings are off at first.
 [Page 18 of the guide](docs/18-two-recordings.md) explains the controls and
 their mathematics.
 

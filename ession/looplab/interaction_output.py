@@ -111,6 +111,8 @@ def write_interactions(
                 ]
                 for i, events in enumerate(var.events)
             },
+            # Share of each track's loudness that is left in the mix that is played.
+            "audibility": {LABELS[i]: round(v, 3) for i, v in enumerate(var.audible)},
             "warnings": warnings,
             "files": files,
         })
@@ -156,6 +158,12 @@ def render_interactions_page(summary: dict) -> str:
             f"{len(r['cut']['pieces'])} pieces.<br><small>Credit: {e(credit)}</small></li>"
         )
     notes = "".join(f"<p class=note>{e(n)}</p>" for n in summary["notes"])
+    room = summary["settings"].get("room")
+    total = (
+        f"The mix is only for listening: Make room is at {room:g}, which changes the mix and not "
+        "the tracks. The tracks therefore do not add up to it exactly." if room
+        else "The mix is the sum of the tracks."
+    )
     title = "Two recordings" if len(rows) == 2 else f"{len(rows)} recordings"
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -163,7 +171,7 @@ def render_interactions_page(summary: dict) -> str:
 <title>{title}: {e(summary['source'])}</title><style>{PAGE_STYLE}</style></head><body>
 <h1>{title} that act on each other</h1>
 <ul>{''.join(rows)}</ul>
-<p>Every variation has one new track for each recording, and the mix, which is their sum. In
+<p>Every variation has one new track for each recording, and a mix. {total} In
 Audacity, import the tracks at time zero and leave their volume as it is. Type the exact tempo
 into your music program to match its grid. Seed {summary['settings']['seed']}. Every setting is in
 <a href="loops.json">loops.json</a>.</p>

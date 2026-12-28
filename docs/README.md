@@ -50,6 +50,7 @@ If you mainly want to work with your own recordings, read pages 1, 4, 5, 13, 14 
 | let two recordings act on each other | [18](18-two-recordings.md), [16](16-loop-lab-page.md#two-recordings) |
 | give one sound the rhythm and tone colour of another | [20](20-imprinting.md) |
 | use a recording that has no steady tempo | [18](18-two-recordings.md#two-tempos) |
+| hear every layer of a mix, or make a mix less crowded or harsher | [18](18-two-recordings.md#audible-less-crowded-softer-or-harsher) |
 | mix my sounds or loops in Audacity | [19](19-audacity-projects.md) |
 | make percussion from one single sound | [15](15-loop-lab.md), [16](16-loop-lab-page.md) |
 | get a rhythm from two numbers | [4](04-euclidean-rhythms.md) |

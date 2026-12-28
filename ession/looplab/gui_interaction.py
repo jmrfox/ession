@@ -69,6 +69,12 @@ SWEEPS = {
     "control.mode": ("Loudness control: lower or raise", None, None),
     "control.direction": ("Loudness control: direction", None, None),
     **IMPRINT_SWEEPS,
+    "a.treat.harshness": ("A: harshness", -1, 1),
+    "b.treat.harshness": ("B: harshness", -1, 1),
+    "a.treat.choke": ("A: stop a piece when the next one starts", 0, 1),
+    "b.treat.choke": ("B: stop a piece when the next one starts", 0, 1),
+    "a.order.thin": ("A: leave out weak hits", 0, 0.8),
+    "b.order.thin": ("B: leave out weak hits", 0, 0.8),
     "a.order.change": ("A: change of the order", 0, 1),
     "b.order.change": ("B: change of the order", 0, 1),
     "a.order.method": ("A: way to order", None, None),
@@ -200,6 +206,12 @@ def _project_controls(start: dict) -> dict[str, gr.components.Component]:
             made["levels"] = gr.Dropdown(
                 [(text, key) for key, text in LEVELS.items()], value=start["levels"],
                 label="Balance of the recordings",
+            )
+            made["room"] = gr.Slider(
+                0, 1, start["room"], step=0.05, label="Make room (only for listening)",
+                info="Lets a covered track be heard in the mix that you play. The separate tracks "
+                "and the Audacity project are not changed, so they do not add up to this mix. "
+                "0 is off.",
             )
             made["rate"] = gr.Dropdown(
                 [("The highest of the recordings", 0), ("44100", 44100), ("48000", 48000),
