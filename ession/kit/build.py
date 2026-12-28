@@ -93,7 +93,10 @@ class KitSettings:
             raise ValueError("The number of processes must be 0 (automatic) or more")
 
     def count(self, files: int) -> int:
-        """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most."""
+        """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most.
+
+        The automatic number does not contain the instruments. They add about one ninth.
+        """
         return self.sounds or min(60, max(40, round(16 + 1.8 * files)))
 
 
@@ -379,17 +382,31 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
             if not groups:
                 raise ValueError(" ".join(remarks))
             wanted = shares(count, groups)
-            needed = [h.name for h in heard]
-            recipes = draw_plan(planner, wanted, needed)
-            made = _make_all(crew, recipes, 0, work, tempo, rate, progress, 0.2, 0.8)
-            kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
-            missing = [n for n in needed if not any(n in recipes[i].sources for i in kept)]
-            if len(kept) < count or missing:  # a second, smaller round
-                short = Counter(wanted) - Counter(recipes[i].group for i in kept)
-                more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1, tempo), dict(short), missing, 2.0, 4)
-                made += _make_all(crew, more, len(recipes), work, tempo, rate, progress, 0.8, 0.93)
-                recipes += more
-                kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
+            recorded = tuple(g for g in groups if g != "instruments")
+            if not s.sounds and recorded and recorded != groups:  # instruments come on top of the usual number
+                wanted = {**shares(count, recorded), "instruments": round(count / 9)}
+            # Instruments are planned and chosen alone, so the other sounds are the same with and without them.
+            parts = [{g: wanted[g] for g in recorded}, {g: wanted[g] for g in groups if g not in recorded}]
+            recipes, made, kept, dropped = [], [], [], {}
+            for number, part in enumerate(parts):
+                if not part:
+                    continue
+                needed = [h.name for h in heard] if number == 0 or not recorded else []
+                start, end = ((0.2, 0.8 if parts[1] else 0.93), (0.8 if recorded else 0.2, 0.93))[number]
+                first, turn = len(recipes), start + 0.85 * (end - start)
+                own = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 2 * number, tempo), part, needed)
+                done = _make_all(crew, own, first, work, tempo, rate, progress, start, turn)
+                good, bad = _choose(own, done, part, needed, planner.structure)
+                missing = [n for n in needed if not any(n in own[i].sources for i in good)]
+                if len(good) < sum(part.values()) or missing:  # a second, smaller round
+                    short = Counter(part) - Counter(own[i].group for i in good)
+                    more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 2 * number + 1, tempo), dict(short), missing, 2.0, 4)
+                    done += _make_all(crew, more, first + len(own), work, tempo, rate, progress, turn, end)
+                    own += more
+                    good, bad = _choose(own, done, part, needed, planner.structure)
+                recipes, made = recipes + own, made + done
+                kept += [first + i for i in good]
+                dropped |= {first + i: why for i, why in bad.items()}
         if not kept:
             reasons = Counter(dropped.values()).most_common(3)
             raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))

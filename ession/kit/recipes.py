@@ -757,7 +757,8 @@ def _leads(p: Planner, maker: str, name: str) -> bool:
         return True
     # The search for hits also hears half a second on both sides of the loop, and needs 4 hits.
     # The kit can play the recording more slowly than it was, at 0.7 times its speed or more.
-    return p.heard[name].clear_hits * (p.bars * 240 / p.tempo + 1) >= 6
+    bars = p.bars // 2 if p.bars >= 4 else p.bars  # the second half repeats the first one
+    return p.heard[name].clear_hits * (bars * 240 / p.tempo + 1) >= 6
 
 
 def possible_instrument(p: Planner, maker: str, name: str | None) -> bool:

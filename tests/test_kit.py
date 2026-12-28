@@ -728,6 +728,15 @@ def test_a_kit_of_instruments_has_every_kind_and_says_what_it_is(marked, tmp_pat
     assert max(max(s["peaks"]) for s in made["sounds"]) < 0.8
 
 
+def test_instruments_come_on_top_and_leave_the_other_sounds_as_they_are(marked, tmp_path, monkeypatch):
+    monkeypatch.setattr(KitSettings, "count", lambda self, files: 9)
+    made = [make_kit([marked], tmp_path / str(len(groups)), KitSettings(bars=1, workers=1, groups=groups)).summary["sounds"]
+            for groups in (("hits",), ("hits", "instruments"))]
+    without, with_them = ([{k: v for k, v in s.items() if k != "seconds"} for s in sounds] for sounds in made)
+    assert with_them[: len(without)] == without
+    assert {s["group"] for s in with_them[len(without) :]} == {"instruments"}
+
+
 def test_without_a_ringing_recording_the_group_is_left_out(tmp_path):
     save(tmp_path, "beat.wav", drums())
     save(tmp_path, "beat two.wav", drums(seed=1, tempo=100))
