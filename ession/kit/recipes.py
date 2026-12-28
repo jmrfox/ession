@@ -33,8 +33,8 @@ from typing import NamedTuple
 import numpy as np
 
 from ession.generators.euclidean import bjorklund
-from ession.kit import halfway
 from ession.kit.bench import Bench
+from ession.kit.halfway import plan as plan_changes
 from ession.kit.listen import Heard
 
 GROUPS = {
@@ -779,6 +779,6 @@ def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra
             planner.wanted = None
     loops = [r for r in out if r.group not in ("hits", "changes") and r.bars >= 4]
     ordered = [bool(set(r.sources) & set(planner.structure)) for r in loops]
-    for recipe, change in zip(loops, halfway.plan(ordered, [planner.seed, planner.stream, 7])):
+    for recipe, change in zip(loops, plan_changes(ordered, [planner.seed, planner.stream, 7])):
         recipe.values["halfway"] = change
     return out

@@ -82,7 +82,7 @@ class Bench:
         self.memo = Memo(250_000_000)
         self._kept: OrderedDict[tuple, object] = OrderedDict()
 
-    def _keep(self, key: tuple, make: Callable[[], object], most: int = 20):
+    def _keep(self, key: tuple, make: Callable[[], object], most: int = 10):
         if key not in self._kept:
             self._kept[key] = make()
         self._kept.move_to_end(key)

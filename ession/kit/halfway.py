@@ -257,7 +257,8 @@ def make(bench: Bench, recipe: Recipe, render: Callable) -> tuple[dict[str, np.n
     if not values:
         return render(bench, recipe), {}
     size, first = recipe.bars // 2 * bench.bar, recipe.sources[0]
-    if values["ordered"] and len(recipe.sources) == 1 and bench.reaches(first, recipe.bars, recipe.values.get("slow", 1)):
+    alone = values["ordered"] and len(recipe.sources) == 1
+    if alone and bench.reaches(first, recipe.bars, recipe.values.get("slow", 1)):
         tracks = render(bench, recipe)
         (data,) = tracks.values()
         decibels = difference(*(outline(x, bench.rate, bench.bar) for x in (data[:size], data[size:])))
