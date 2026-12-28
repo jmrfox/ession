@@ -378,6 +378,13 @@ def test_each_tab_has_its_own_favourites(two):
     assert len(saves) == 2 and saves[0].inputs[0]._id != saves[1].inputs[0]._id
 
 
+def test_the_page_offers_an_audacity_project(two):
+    for save in (f for f in two[0].fns.values() if f.name == "save"):
+        project, mix = save.inputs[-2:]
+        assert "Audacity project" in project.label and project.value is False
+        assert "muted" in mix.label and mix.value is False
+
+
 def test_tightness_is_shown_and_used_however_it_is_changed(two):
     """Automatic timing can be loose, and arrow keys send no "release" event."""
     page = two[0]

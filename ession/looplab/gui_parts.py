@@ -510,13 +510,15 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
             ticked.append(event.value)
         return ticked, gr.update(value=ticked)
 
-    def save(marks, ticked, folder):
+    def save(marks, ticked, folder, project, mix):
         with explained():
             ticked = [label for label in ticked if label in marks]
             if not ticked:
                 raise ValueError("Mark or tick at least one favourite first.")
             destination = session.favourites_folder(folder)
-            saved, marks, problem = session.save_favourites(marks, ticked, destination)
+            saved, marks, problem = session.save_favourites(
+                marks, ticked, destination, project, mix
+            )
         parts = []
         if saved:
             parts.append("Saved:\n\n" + "\n".join(f"- `{path}`" for path in saved))
@@ -536,6 +538,17 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
             str(session.DEFAULT_FAVOURITES), label="Folder to save in", scale=3
         )
         save_button = gr.Button("Save favourites", variant="primary", scale=1)
+    with gr.Row():
+        project = gr.Checkbox(
+            False, label="Also save an Audacity project",
+            info="One file ending in .aup3 for each favourite, to open and mix in Audacity 3.7 or 4. "
+            "It has one track for each recording or voice.",
+        )
+        mix = gr.Checkbox(
+            False, label="Add the mix to the project, muted",
+            info="Only for comparison. The mix is the sum of the other tracks. "
+            "This works only together with the choice on the left.",
+        )
     report = gr.Markdown()
     gr.Markdown(
         "## Listen\nEvery player repeats its loop, and starting one stops the "
@@ -579,7 +592,7 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
             )
 
     save_button.click(
-        save, [marks_state, ticked_state, folder],
+        save, [marks_state, ticked_state, folder, project, mix],
         [marks_state, ticked_state, chosen, report], **FAVOURITES_QUEUE,
     )
     chosen.select(
