@@ -257,3 +257,9 @@ def test_command_line_has_the_three_timings(tmp_path, caplog):
         assert cli.main([source, "--timing", timing, "--out", str(tmp_path / timing),
                          "--variations", "1"]) == 0
         assert words in caplog.text and "Project tempo" in caplog.text
+
+
+def test_listening_page_names_the_project_tempo_and_its_origin(tmp_path):
+    file = drum_loop().write(tmp_path / "loop.wav")
+    assert cli.main([str(file), "--tempo", "90", "--variations", "1", "--out", str(tmp_path / "o")]) == 0
+    assert "90.00 BPM (set by hand)" in (tmp_path / "o" / "index.html").read_text(encoding="utf-8")

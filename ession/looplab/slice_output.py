@@ -158,7 +158,8 @@ def render_slices_page(summary: dict) -> str:
 <meta name="viewport" content="width=device-width">
 <title>Loops from {e(summary['source'])}</title><style>{PAGE_STYLE}</style></head><body>
 <h1>Loops from {e(summary['source'])}</h1>
-<p>Source tempo: {e(tempo_text)}. Project tempo: {e(summary['project_tempo_origin'])}. The recording was cut into
+<p>Source tempo: {e(tempo_text)}. Project tempo:
+{summary['variations'][0]['tempo']:.2f} BPM ({e(summary['project_tempo_origin'])}). The recording was cut into
 {len(summary['cut']['pieces'])} pieces. Seed {summary['settings']['seed']}. Every setting is
 in <a href="loops.json">loops.json</a>.</p>
 <p>Every player repeats its loop. A browser can leave a tiny gap where a loop starts again, so
