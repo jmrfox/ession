@@ -14,15 +14,20 @@ import soundfile as sf
 from test_looplab import SR, drone, drum_loop
 
 from ession import Audio
-from ession.looplab import LAYERS, gui, session
-from ession.looplab.gui_interaction import SWEEPS
+from ession.looplab import LAYERS, session
 from ession.looplab.imprinting import USES
-from ession.looplab.gui_parts import card
 from ession.looplab.interaction import InteractionSettings
 from ession.looplab.session import Favourite
 from ession.looplab.slicer import PRESETS, SliceSettings
 
 CREDIT = "crunchy by someone -- https://freesound.org/s/1/ -- License: Attribution 4.0"
+
+
+@pytest.fixture(scope="module")
+def gui():
+    """The page's module. Importing gradio takes seconds, so only the processes that need it do so."""
+    from ession.looplab import gui
+    return gui
 
 
 @pytest.fixture(scope="module")
@@ -200,13 +205,15 @@ def test_description_and_drawing(source):
 
 
 def test_card_shows_the_exact_tempo_and_repeating_players(loops):
+    from ession.looplab.gui_parts import card
+
     entry = loops.summary["variations"][0]
     text = card(loops, entry)
     assert f"{entry['tempo_exact']:.4f} BPM" in text
     assert text.count("<audio controls loop") == 4
 
 
-def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
+def test_page_is_private_and_serves_only_its_work_folder(gui, loops, drum_file):
     page = gui.build_page(loops.folder.parent)
     assert page.analytics_enabled is False
     _, address, public = page.launch(
@@ -228,6 +235,12 @@ def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
         page.close()
 
 
+@pytest.fixture(scope="module")
+def page(gui, tmp_path_factory):
+    """One page for all tests that need no work folder of their own, because building it is slow."""
+    return gui.build_page(tmp_path_factory.mktemp("page"))
+
+
 def page_steps(page):
     """The Python functions behind the page, by name, and the default
     values of the slicer's controls."""
@@ -237,8 +250,8 @@ def page_steps(page):
     return {name: f.fn for name, f in steps.items()}, values
 
 
-def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path):
-    steps, values = page_steps(gui.build_page(tmp_path))
+def test_a_file_that_cannot_be_opened_closes_the_earlier_one(page, drum_file, tmp_path):
+    steps, values = page_steps(page)
     *_, opened = steps["open_typed"](str(drum_file), "auto", 0, 0.5, 0, 0, *values)
     assert opened[0].name == drum_file.name
     assert len(opened[1].pieces) > 4 and CREDIT in opened[3]
@@ -248,8 +261,7 @@ def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path
     assert "no file" in done[-1][3]
 
 
-def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
-    page = gui.build_page(tmp_path)
+def test_page_cuts_excludes_and_makes(gui, page, drum_file, tmp_path):
     steps, values = page_steps(page)
     names = [c.label for c in page.fns[next(k for k, f in page.fns.items() if f.name == "recut")].inputs[1:]]
     *_, (_, opened, excluded, _, view) = steps["open_typed"](str(drum_file), "auto", 120, 0.5, 0, 0, *values)
@@ -289,8 +301,7 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     assert (folder / "index.html").is_file()
 
 
-def test_presets_fill_in_the_controls_and_hide_the_rest(tmp_path):
-    page = gui.build_page(tmp_path)
+def test_presets_fill_in_the_controls_and_hide_the_rest(page):
     steps, values = page_steps(page)
     labels = [c.label for c in next(f for f in page.fns.values() if f.name == "recut").inputs[1:]]
     help_text, *updates = steps["use_preset"]("oneshot")
@@ -304,8 +315,7 @@ def test_presets_fill_in_the_controls_and_hide_the_rest(tmp_path):
     assert len(labels) >= len(SliceSettings().values()) - 1  # reversing has no amount
 
 
-def test_auto_kit_is_closed_by_default(tmp_path):
-    page = gui.build_page(tmp_path)
+def test_auto_kit_is_closed_by_default(gui, page):
     kit = next(
         b for b in page.blocks.values()
         if isinstance(b, gui.gr.Accordion) and "Auto kit" in b.label
@@ -313,8 +323,7 @@ def test_auto_kit_is_closed_by_default(tmp_path):
     assert kit.open is False and "in development" in kit.label
 
 
-def test_favourite_steps_wait_for_each_other(tmp_path):
-    page = gui.build_page(tmp_path)
+def test_favourite_steps_wait_for_each_other(gui, page):
     queues = {f.name: (f.concurrency_id, f.concurrency_limit) for f in page.fns.values()}
     assert queues["save"] == queues["tick"] == ("favourites", 1)
     assert queues["open_file"] == queues["open_typed"] == queues["exclude"] == queues["recut"] == ("source", 1)
@@ -326,15 +335,16 @@ def test_favourite_steps_wait_for_each_other(tmp_path):
 
 
 @pytest.fixture
-def two(tmp_path):
+def two(page):
     """The page, the step that makes the variations, and those that open A and B."""
-    page = gui.build_page(tmp_path)
     fns = list(page.fns.values())
     make = next(f for f in fns if f.name == "make_interaction")
     return page, make, [f for f in fns if f.name == "open_typed"][1:]
 
 
-def test_two_recordings_act_on_each_other(two, drum_file, tmp_path):
+def test_two_recordings_act_on_each_other(gui, two, drum_file, tmp_path):
+    from ession.looplab.gui_parts import card
+
     _, make, openers = two
     other = drone(3.0, sr=32000)
     other.metadata = {"comment": "a second credit"}
@@ -362,6 +372,8 @@ def test_two_recordings_act_on_each_other(two, drum_file, tmp_path):
 
 
 def test_every_interaction_setting_has_a_control(two):
+    from ession.looplab.gui_interaction import SWEEPS
+
     _, make, _ = two
     settings = InteractionSettings()
     shared = [n for n in settings.values() if not n.startswith(("a.", "b."))]

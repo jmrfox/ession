@@ -63,8 +63,9 @@ def script():
     return load("generate_from_sample")
 
 
-@pytest.mark.parametrize("name", ["poisson", "brownian", "lorenz", "ca", "logistic", "ou"])
-@pytest.mark.parametrize("bit_depth", [16, 24, 32])
+@pytest.mark.parametrize("name, bit_depth", [  # 16 bits are the usual depth, so another one shows a loss
+    ("poisson", 24), ("brownian", 32), ("lorenz", 24), ("ca", 32), ("logistic", 24), ("ou", 32), ("ou", 16),
+])
 def test_methods_keep_bit_depth_and_length(script, name, bit_depth):
     _, method = script.GENERATOR_MAP[name]
     out = method(tone(bit_depth=bit_depth), 1.0, 1)

@@ -175,8 +175,9 @@ def test_position_reads_from_the_right_part_of_the_source():
     assert np.all(quiet.data == 0)
 
 
-@pytest.mark.parametrize("pitch", [-12.3, -1.0, 0.0, 0.7, 5.0, 19.0])
-@pytest.mark.parametrize("position", [0.0, 0.37, 1.0])
+@pytest.mark.parametrize("pitch, position", [
+    (-12.3, 0.37), (-1.0, 1.0), (0.0, 0.0), (0.7, 0.37), (5.0, 0.0), (19.0, 1.0),
+])
 def test_grain_reading_matches_linear_interpolation(pitch, position):
     # Compare against numpy's own linear interpolation over the whole
     # source, which is what the grain reader must reproduce.

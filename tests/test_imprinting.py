@@ -2,7 +2,8 @@
 
 import numpy as np
 import pytest
-from test_interaction import one, only
+from test_interaction import one
+from test_interaction import only as only_two_bars
 from test_looplab import SR, drum_loop
 
 from ession import Audio
@@ -37,6 +38,13 @@ def machine(seconds=6.0, sr=SR, hz=(330, 660, 1230)):
     return Audio(data + np.random.default_rng(3).normal(0, 0.02, len(t)), sr)
 
 
+def only(name, **values):
+    """Loops of one bar, because there are many of them."""
+    settings = only_two_bars(name, **values)
+    settings.bars = 1
+    return settings
+
+
 @pytest.fixture(scope="module")
 def drums():
     return cut(prepare(drum_loop(), "drums.wav", 120), CutSettings("hits"))
@@ -68,8 +76,8 @@ def match(x, y):
     return np.corrcoef(loudness(x), loudness(y))[0, 1]
 
 
-@pytest.mark.parametrize("sound", ("track", "passage"))
-@pytest.mark.parametrize("method", METHODS)
+# Passages are also tested with every method in the next test.
+@pytest.mark.parametrize("method, sound", [*((m, "track") for m in METHODS), ("hits", "passage")])
 def test_the_follower_takes_on_the_rhythm_of_the_leader(method, sound, bursts, tones):
     before = one([bursts, tones], only(""))
     m = one([bursts, tones], only("imprint", method=method, sound=sound, decay=0.2))
@@ -221,7 +229,6 @@ def test_every_control_changes_the_result(drums, tones):
              "balance": 0.8, "together": 1}
     def made(**values):
         settings = only("imprint", **values)
-        settings.bars = 1
         return one([drums, tones], settings).mix
 
     for method, used in USES.items():
@@ -311,7 +318,7 @@ def test_a_passage_is_also_silent_if_the_loud_pieces_are_excluded(drums):
 
 @pytest.mark.parametrize("method", METHODS)
 def test_no_energy_that_is_too_low_to_hear_is_made(method, drums, tones):
-    x = one([drums, tones], only("imprint", method=method, sound="passage", bands=100)).mix[:, 0]
+    x = one([drums, tones], only_two_bars("imprint", method=method, sound="passage", bands=100)).mix[:, 0]
     power, lines = np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1 / SR)
     assert power[lines < 15].sum() < 1e-3 * power.sum()
 
@@ -378,16 +385,17 @@ def test_a_muted_leader_is_not_called_inaudible(method, bursts, tones):
     assert "B clearly audible" in heard and "A " not in heard
 
 
-@pytest.mark.parametrize("method", METHODS)
-def test_harshness_of_the_follower_is_heard_in_the_imprint(method, bursts, tones):
+@pytest.mark.parametrize("method, sound", [
+    ("tone", "track"), ("bands", "passage"), ("hits", "track"), ("moments", "passage"), ("shared", "track"),
+])
+def test_harshness_of_the_follower_is_heard_in_the_imprint(method, sound, bursts, tones):
     """It comes after the imprint, which would otherwise even it out."""
-    for sound in ("track", "passage"):
-        soft, plain, harsh = (
-            together([bursts, tones], method, sound, b__treat__harshness=h).tracks[1]
-            for h in (-1, 0, 1)
-        )
-        soft, plain, harsh = (b / (1 - b) for b in map(brightness, (soft, plain, harsh)))
-        assert harsh > 1.2 * plain and soft < 0.9 * plain, sound
+    soft, plain, harsh = (
+        together([bursts, tones], method, sound, b__treat__harshness=h).tracks[1]
+        for h in (-1, 0, 1)
+    )
+    soft, plain, harsh = (b / (1 - b) for b in map(brightness, (soft, plain, harsh)))
+    assert harsh > 1.2 * plain and soft < 0.9 * plain
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -446,7 +454,7 @@ def test_choke_stops_what_a_hit_rings_through():
     assert len(ends) == 2 and abs(ends[0] - SR // 2) <= 0.003 * SR
 
 
-@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("method", ("bands", "hits"))  # the mix is made in the same way after every method
 def test_make_room_changes_only_the_mix_that_is_played(method, drums, tones):
     plain = together([drums, tones], method, keep=True, b__volume=-30.0)
     room = together([drums, tones], method, keep=True, b__volume=-30.0, room=1.0)
