@@ -12,7 +12,7 @@ The [loop lab](15-loop-lab.md) cuts one recording into pieces and puts them in a
 
 In every interaction, one recording **leads** and another **follows**. The recordings have letters: A, B, and so on. The direction `ab` means that A leads and B follows, and `ab,ba` means both ways.
 
-The result is one new **track** (a sound file of its own) for each recording, and the **mix**, which is the sum of the tracks. Everything that you hear comes from the recordings. No sound, rhythm or drum role is added.
+The result is one new **track** (a sound file of its own) for each recording, and the **mix**, which is the sum of the tracks (except with [Make room](#make-room-a-help-for-listening)). Everything that you hear comes from the recordings. No sound, rhythm or drum role is added.
 
 ```sh
 uv run scripts/loop_lab.py --interact drums.wav machine.wav
@@ -121,13 +121,68 @@ where $\tau$ is the **attack** time in milliseconds if the amount rises, and the
 
 The loop has no beginning for this calculation: it is repeated until the amount at its end leads into the amount at its start. The volume therefore does not jump when the loop repeats. **Limitation:** the control reacts to the leader and cannot look ahead, so with a long attack the start of a hit is not yet lowered. Tracks are controlled by the sound of the leader *before* it is controlled itself, so `ab,ba` has no feedback.
 
+## Audible, less crowded, softer or harsher
+
+A sound can be impossible to hear although it is loud on its own, because a louder sound has similar frequencies at the same moment. This is called **masking**. Making two recordings equally loud does not prevent it. This section explains how the program measures it, and which settings help. All of these settings are off at first. Make room only changes the mix that you listen to. The settings for hits and harshness change the sound of a track itself, so they are also in its file.
+
+### How audible is each track?
+
+Every variation says how audible each track is, for example "A clearly audible (58%), B practically inaudible (8%)". The percentage is the share of a track's loudness that is left when the other tracks play too. It comes from a simple model of hearing. The sound is divided into 36 frequency bands and into frames of 43 milliseconds, 10 milliseconds apart. For the energy $E$ of the track, the masking $M$ of the other tracks and the quietest audible energy $Q$ in one band and frame, the loudness alone and in the mix is
+
+$$N_{\text{alone}} = (E + Q)^{0.23} - Q^{0.23}, \qquad N_{\text{mix}} = (E + M + Q)^{0.23} - (M + Q)^{0.23}.$$
+
+The audibility is the sum of $N_{\text{mix}}$ over all bands and frames, divided by the sum of $N_{\text{alone}}$. The masking $M$ is the energy of the other tracks, spread to neighbouring frequencies and to the time just after a sound.
+
+| Audibility | Words |
+| --- | --- |
+| below 9.5% | practically inaudible (a warning also appears) |
+| 9.5 to 16% | faint |
+| 16 to 30% | audible |
+| 30% and more | clearly audible |
+
+I chose these limits after one person had rated 24 mixes of real recordings. In the three mixes of two or three recordings in which that person could not hear a layer, or in which one sound took all the room, the weakest track had 8 to 11%. In the four mixes of two recordings that the person loved, it had at least 16%. **Limitation:** this is one person and few mixes. The model is rough: it ignores that the ear also separates sounds by direction, pitch and rhythm. In two loved mixes of three recordings, a quiet background track had only 10%.
+
+### Make room: a help for listening
+
+If a track is covered, `room` from 0 to 1 lets you hear it in the mix, so that you can judge the combination without setting volumes. **It only changes the mix that is played. The files of the separate tracks and the Audacity project are exactly the same as without it.** While it is on, the tracks therefore do not add up to the mix. You set the final volumes yourself in Audacity.
+
+With $n$ tracks, every track should reach an audibility of $0.6 \cdot \text{room} / n$ in the mix, so 15% for two tracks at 0.5. Tracks that already reach this are not raised. If all of them do, the mix does not change either. A track below the goal is helped only until it reaches it, by three means together:
+
+- A fixed filter raises it by up to 6 decibels at the frequencies that matter for it and that the others cover least.
+- The whole track becomes louder by up to 6 decibels.
+- The other tracks become quieter by up to 9 decibels, only at the moments and frequencies at which they cover it. Their attacks and everything below 150 hertz are never reduced, so drums keep their weight.
+
+I compared the three on eight mixes. The filter gave the same audibility as a plain rise in level and covered the drums less. Reducing the other tracks alone was too weak. **Limitation:** because of these limits, the goal is not always reached.
+
+### Fewer and shorter hits
+
+Two settings of each recording make a track less crowded. They also work in the loop lab for one recording.
+
+- `order.thin` leaves out this share of the hits, the weakest first. Of equally strong hits, those on the beat stay longest. The hits are left out at the very end, so the rhythm that another recording takes from this one does not change.
+- `treat.choke` shortens a piece when the next one of the same track starts. At 0 it rings on, and at 1 it stops within 5 milliseconds. Let $r$ be the part of the piece that would still ring, and $c$ the setting. The rest then fades out over $r (1 - c) / c$, which is the whole rest at 0.5 and a third of it at 0.75. **Limitation:** a quiet hit also shortens a loud one before it.
+
+### Harshness of each recording
+
+`treat.harshness` from −1 (softest) to 1 (harshest) changes a whole track. The loudness of the track stays the same (measured in **LUFS**, a unit that follows hearing), so you compare the colour and not the volume. **Limitation:** the highest peak of the whole set is set to −1 decibel afterwards. This can change the volume of all tracks together, but not their balance.
+
+- **Above 0**, the range around 3,000 hertz, where the ear is most sensitive, is raised by up to 12 decibels. Half of the sound above 200 hertz is then **saturated**: its peaks are flattened with the curve $\tanh$, which adds overtones. The bass stays clean.
+- **Below 0**, the range from 2,000 to 9,000 hertz is lowered, by up to 4 decibels always and by up to 12 at its loudest moments. **Limitation:** this makes a distorted sound milder, but it cannot undo distortion that is already in the recording.
+
+The effect `distortion` works on single pieces and at random. Harshness works on the finished track.
+
+## Sound that is too low to be heard
+
+Some recordings contain strong movements below about 20 hertz, or a constant **offset** (the wave does not swing around 0). Nobody hears them, but they use up the volume and mislead every measurement of loudness and tone colour. In one industrial loop, 89% of the energy was of this kind. Equal loudness and matching then compared something inaudible.
+
+This low energy is therefore removed from every recording when it is loaded, before it is cut or measured. This step cannot be switched off. Loops that were made with earlier versions of the program did not have it. A filter lowers 20 hertz by 3 decibels, and everything below by 12 decibels more for each octave. At 30 hertz the loss is 0.8 decibels, and at 40 hertz it is 0.3. If the end of a recording runs into its start without a jump, the filter treats it as a loop. Otherwise it assumes silence before the start, so that a cut-off bass at the end does not leave a trace at the start. If at least a tenth of the energy was removed, a note says so. **Limitation:** results from before this step was added cannot always be repeated. In my test with 24 older mixes, the cutting often found a few more or fewer pieces, so the random choices then took other pieces. With `levels=equal`, the balance also changed by up to 5 decibels.
+
 ## Order of the steps, levels and length
 
-The steps always run in this order: each recording is cut and ordered; rhythm; matching; the pieces are treated and placed; loudness control; the volume of each track.
+The steps always run in this order: low energy is removed; each recording is cut and ordered; rhythm; matching; weak hits are left out; the pieces are treated, shortened and placed; harshness; loudness control; the volume of each track. Make room comes last and only affects the mix that is played.
 
 All recordings are converted to one sample rate (the highest, unless you choose one). Every file has exactly $16 B S$ samples, for $B$ bars and a sixteenth note of $S$ samples, as on [page 15](15-loop-lab.md#the-mathematics-of-an-exact-loop). What runs past the end is added at the start. A piece that is longer than the whole loop, such as a drone without hits, stops after one loop, so that it is not laid over itself.
 
-One single number then multiplies *all* tracks of *all* variations of a set, so that the highest peak of any track or mix is −1 decibel. This has three results. The balance between the recordings stays as it was, the tracks add up to the mix exactly, and two variations can be compared without a hidden change of loudness. Use `levels=equal` if one recording is far too quiet, and `a.volume` or `b.volume` to set the balance by hand. **Limitation:** the peak is that of the samples. Between two samples the real wave can be slightly higher.
+One single number then multiplies *all* tracks of *all* variations of a set, so that the highest peak of any track or sum of tracks is −1 decibel. This has three results. The balance between the recordings stays as it was, the tracks add up to the mix exactly (without Make room), and two variations can be compared without a hidden change of loudness. Use `levels=equal` if one recording is far too quiet, and `a.volume` or `b.volume` to set the balance by hand. **Limitation:** the peak is that of the samples. Between two samples the real wave can be slightly higher.
 
 ## Many variations to compare
 
@@ -185,6 +240,12 @@ The same kind of result on the command line, with a sweep of the depth:
 uv run scripts/loop_lab.py --interact drums.wav drone.flac --preset open --timing-of B=none --part-of B=10:30 --sweep control.depth 0 48 --variations 4
 ```
 
+With fewer weak drum hits, a softer drum sound, and room for the covered track while you listen:
+
+```sh
+uv run scripts/loop_lab.py --interact drums.wav machine.wav --set room=0.5 --set a.order.thin=0.2 --set a.treat.harshness=-0.5
+```
+
 `--set NAME=VALUE` changes any setting. A name that starts with a letter and a full stop, such as `b.order.method`, belongs to that recording. `--interact --list-settings` prints all names.
 
 ## What the code does
@@ -192,6 +253,7 @@ uv run scripts/loop_lab.py --interact drums.wav drone.flac --preset open --timin
 - `tempo.py` judges and tracks tempos, `interaction.py` holds the three interactions, and `interaction_output.py` writes the files.
 - Each variation gives `v01_mix.wav`, `v01_A_<name>.wav`, `v01_B_<name>.wav` and so on. `loops.json` lists the files, the project tempo, every setting and every event, and `index.html` plays the files. The `artist` and `comment` tags of every file name *all* sources, because a track of A can contain pieces of B. **Limitation:** the program copies the credits and does not check the licences. If one source forbids commercial use, so does the result.
 - To mix a variation in Audacity, write a project file: `uv run scripts/loop_lab.py --audacity audio/loops/drums_bass --choose 2` ([page 19](19-audacity-projects.md)). To import the files yourself instead, set the project to the **exact tempo** that is shown, and import the tracks at time zero. The mix is only for listening, so do not import it as well.
+- `mixing.py` holds the model of hearing, make room, harshness and the measurement of loudness. The audibility of every track is also in `loops.json`.
 - Adding a recording does not change the random choices of the others.
 - **Limitation:** every bar has four beats, and pitches and keys of the recordings are not adjusted to each other.
 
@@ -205,6 +267,9 @@ uv run scripts/loop_lab.py --interact drums.wav drone.flac --preset open --timin
 ## References
 
 - N. I. Fisher, *Statistical Analysis of Circular Data*, Cambridge University Press (1993), for the average direction of angles.
+- B. R. Glasberg and B. C. J. Moore, "Derivation of auditory filter shapes from notched-noise data", *Hearing Research* 47 (1990), 103–138, for the widths of the frequency bands.
+- E. Terhardt, "Calculating virtual pitch", *Hearing Research* 1 (1979), 155–182, for the quietest audible level.
+- Recommendation ITU-R BS.1770 for loudness in LUFS.
 - D. P. W. Ellis, "Beat tracking by dynamic programming", *Journal of New Music Research* 36 (2007), 51–60, for the idea of the beat tracker. The code here differs: it keeps a score for every distance, so that the tempo can drift.
 
-I checked the details of both works against the Crossref catalogue. I did not read them again for this page. The formulas describe the code in [`ession/looplab`](../ession/looplab), and the tests check them with synthetic sounds. Nobody has yet judged by listening how good the results are.
+I checked the details of the works by Fisher and Ellis against the Crossref catalogue. The other three are given from memory, and only the loudness was tested against a value that the recommendation states. I did not read them again for this page. The formulas describe the code in [`ession/looplab`](../ession/looplab), and the tests check them with synthetic sounds. One person has rated 24 mixes by listening. Those ratings came before the settings for audibility, crowding and harshness were built, and nobody has judged these by listening yet.

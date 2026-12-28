@@ -22,6 +22,7 @@ from dataclasses import dataclass, field, replace
 
 import librosa
 import numpy as np
+from scipy import fft
 
 from ession.audio import Audio
 
@@ -274,6 +275,53 @@ def resample(audio: Audio, sample_rate: int) -> Audio:
     return out
 
 
+RUMBLE_HZ = 20.0
+"""Sound below this frequency (in hertz) is too low to be heard."""
+
+
+def without_rumble(audio: Audio, below: float = RUMBLE_HZ) -> Audio:
+    """Remove a constant offset and everything too low to be heard.
+
+    Some recordings have most of their energy there. It makes every
+    measurement of loudness or tone colour misleading, so it is removed
+    before a sound is used. The timing stays the same, and a loop stays a loop:
+    if the end of the recording runs into its start without a jump, the filter
+    also runs from the end into the start. Otherwise silence comes first, so
+    that a bass that is cut off at the end is not heard at the start.
+
+    This is a high-pass filter of the second order (Butterworth): 3 decibels
+    less at ``below``, 12 less for each octave under it, and 0.3 less an octave
+    above it. A steeper filter, or one that also works backwards in time,
+    ripples around a strong hit. That cannot be heard, but it hides weaker hits
+    from the analysis.
+    """
+    count = size = len(audio)
+    data = audio.data - audio.data.mean(axis=0)
+    steps = np.abs(np.diff(data, axis=0)).max(axis=1)
+    jump = np.abs(data[0] - data[-1]).max()
+    if len(steps) and jump > 2 * np.percentile(steps, 99):
+        # The filter has faded by 150 decibels after 4 periods of ``below``.
+        size = fft.next_fast_len(count + int(4 * audio.sample_rate / below), real=True)
+    place = 1j * fft.rfftfreq(size, 1 / audio.sample_rate) / below
+    keep = place**2 / (place**2 + np.sqrt(2) * place + 1)
+    data = fft.irfft(fft.rfft(data, size, axis=0) * keep[:, None], size, axis=0)[:count]
+    out = Audio(data, audio.sample_rate, audio.bit_depth)
+    out.metadata = dict(audio.metadata)
+    return out
+
+
+def rumble_note(before: Audio, after: Audio) -> list[str]:
+    """A remark if at least a tenth of the energy was too low to be heard."""
+    energy = float(np.sum(before.data**2))
+    share = 1 - float(np.sum(after.data**2)) / energy if energy else 0.0
+    if share < 0.1:
+        return []
+    return [
+        f"{share:.0%} of the energy of this recording was too low to be heard (below about "
+        f"{RUMBLE_HZ:g} hertz). It was removed."
+    ]
+
+
 def beat_grid(hits: list[Hit], tempo: float, sr: int, length: int) -> np.ndarray:
     """Sample positions of a regular grid of beats over ``length`` samples.
 
@@ -318,9 +366,10 @@ def analyze(audio: Audio) -> SourceAnalysis:
         )
     if not np.all(np.isfinite(audio.data)):
         raise ValueError("The source is damaged: some samples are not numbers.")
+    recorded, audio = audio, without_rumble(audio)
     if np.max(np.abs(audio.data)) < 1e-5:
         raise ValueError("The source is silent, so no loops can be made from it.")
-    notes: list[str] = []
+    notes = rumble_note(recorded, audio)
     if audio.sample_rate < MIN_SAMPLE_RATE:
         notes.append(
             f"The source has only {audio.sample_rate} samples per second, so it "

@@ -43,7 +43,7 @@ This writes `pair_v2.aup3` into the folder `audio/loops/pair`.
 What the project contains:
 
 - **One track for each recording**, with its letter and name, if several recordings act on each other. A loop from one recording has one track for each voice, or a single track if it has only one voice.
-- **No mix**, unless you ask for it. The mix is the sum of the other tracks, so hearing both would double the sound.
+- **No mix**, unless you ask for it. The mix is the sum of the other tracks (always without [Make room](18-two-recordings.md#make-room-a-help-for-listening), which is only for listening), so hearing both would double the sound.
 - **The exact tempo**, so that Audacity's grid of beats matches the loop.
 - **The credits** of all sources, in the project's metadata (text information about the sound). **Limitation:** ession copies the credits and does not check the licences.
 

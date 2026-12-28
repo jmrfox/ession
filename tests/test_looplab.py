@@ -207,7 +207,8 @@ def test_without_drift_every_bar_of_drums_is_the_same(drums, destruction):
     (var,) = make_loops(drums, settings)
     bars = var.layers["perc"].reshape(4, -1, 2)
     for b in range(1, 4):
-        np.testing.assert_allclose(bars[b], bars[0], atol=1e-9)
+        # The effects calculate with 32 bits, and the bars start with other tails.
+        np.testing.assert_allclose(bars[b], bars[0], atol=1e-6)
 
 
 def test_drift_changes_bars(drums):

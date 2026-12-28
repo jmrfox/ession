@@ -80,6 +80,9 @@ class OrderSettings:
     """How late every second sixteenth note is, as a share of a step."""
     rests: float = 0.0
     """Chance that an event is left out."""
+    thin: float = 0.0
+    """Share of the hits of the finished track that is left out, the weakest
+    first (:func:`thinned`)."""
     accent: float = 0.0
     """How much the loudness of events varies at random."""
     pulses: int = 5
@@ -100,7 +103,7 @@ class OrderSettings:
             raise ValueError(f"Unknown order {self.method!r}; use one of {tuple(ORDERS)}")
         if self.rhythm not in RHYTHMS:
             raise ValueError(f"Unknown rhythm {self.rhythm!r}; use one of {tuple(RHYTHMS)}")
-        for name in ("change", "alike", "evolve", "even", "tightness", "swing", "rests", "accent"):
+        for name in ("change", "alike", "evolve", "even", "tightness", "swing", "rests", "accent", "thin"):
             if not 0 <= getattr(self, name) <= 1:
                 raise ValueError(f"order.{name} must be between 0 and 1")
         for name, low, high in (
@@ -137,6 +140,37 @@ class Event:
     piece: int
     gain: float = 1.0
     voice: int = 0
+
+
+def thinned(events: list[Event], strength: list[float], share: float, step: int) -> list[int]:
+    """The numbers of the events that stay when ``share`` of them is left out.
+
+    ``strength`` is the loudness of each event in decibels. The weakest go
+    first. A hit between the eighth notes counts as 3 decibels weaker and one
+    between the beats as 1.5, so that of equally loud hits the ones on the
+    beat stay. The strongest event always stays.
+    """
+    def rank(i: int) -> tuple[float, int]:
+        place = round(events[i].start / step) % 4
+        return strength[i] - (0.0, 3.0, 1.5, 3.0)[place], -i
+
+    order = sorted(range(len(events)), key=rank)
+    return sorted(order[min(int(round(share * len(order))), max(len(order) - 1, 0)):])
+
+
+def until_next(events: list[Event], length: int, apart: float) -> list[float]:
+    """For every event, the time until the next one starts, in samples.
+
+    Events that are closer than ``apart`` count as one moment. The last
+    event is followed by the first one, because the loop repeats.
+    """
+    starts = np.sort([e.start % length for e in events])
+    out = []
+    for e in events:
+        gaps = (starts - e.start) % length
+        gaps = gaps[(gaps > apart) & (gaps < length - apart)]
+        out.append(float(gaps.min()) if len(gaps) else float(length))
+    return out
 
 
 class Chooser:
