@@ -82,8 +82,10 @@ def vocode(
     rate = carrier.sample_rate
     high = min(high, 0.45 * rate)
     # The loop is extended with its own continuation to a length for which the
-    # Fourier transform is fast, and cut back at the end.
-    side = round((0.2 + 4 * smoothing) * rate)
+    # Fourier transform is fast, and cut back at the end. The narrower the
+    # lowest band is, the longer it rings, and the more continuation it needs.
+    narrowest = low * ((high / low) ** (1 / (bands - 1)) - 1)
+    side = round((0.2 + 4 * smoothing + 6 / narrowest) * rate)
     length = fft.next_fast_len(len(carrier) + 2 * side, real=True)
     places = np.arange(length) - side
     heard, control = (
