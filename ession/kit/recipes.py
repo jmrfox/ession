@@ -36,6 +36,7 @@ from ession.audio import Audio
 from ession.generators.euclidean import bjorklund
 from ession.instrument import Instrument, Rhythm, Tone, judge
 from ession.kit.bench import Bench
+from ession.kit.halfway import plan as plan_changes
 from ession.kit.listen import Heard
 
 GROUPS = {
@@ -627,19 +628,18 @@ def _make_texture(bench: Bench, r: Recipe) -> dict[str, np.ndarray]:
     sound_ = bench.passage(r.sources[1], v["start"], r.bars, v["semitones"])
     amount = bench.loudness(bench.track(r.sources[0], v["own"], r.bars, r.seed), v["release"])
     away = amount if v["mode"] == "duck" else 1 - amount
-    depth = v["depth"] * (bench.swing(r.bars) if v["grows"] else 1.0)
-    return {"": sound_ * 10 ** (-depth * away / 20)[:, None]}
+    return {"": sound_ * 10 ** (-v["depth"] * away / 20)[:, None]}
 
 
 @sound("texture", _make_texture)
 def _texture(p: Planner) -> Recipe:
     leader = p.leader()
     name = p.cast("texture", but=(leader,))
-    mode, grows = p.one(["duck", "open", "open"]), p.chance(0.5)
+    mode = p.one(["duck", "open", "open"])
     word = {"duck": "ducked by", "open": "opened by"}[mode]
     return p.recipe(
-        "texture", f"{p.label(name)} {word} {p.label(leader)}", [leader, name], p.bars * (2 if grows else 1),
-        own=p.drums(leader)[0], start=p.loud_place(name), mode=mode, grows=grows,
+        "texture", f"{p.label(name)} {word} {p.label(leader)}", [leader, name],
+        own=p.drums(leader)[0], start=p.loud_place(name), mode=mode,
         semitones=p.one([0, 0, -5, -7, -12, 7]), depth=p.between(14, 24 + 12 * p.wild),
         release=p.between(80, 300),
     )
@@ -886,12 +886,13 @@ def shares(count: int, groups: tuple[str, ...]) -> dict[str, int]:
     return out
 
 
-def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra: float = 1.7,
+def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra: float = 1.5,
               each: int = 2) -> list[Recipe]:
     """More recipes than needed, for every group.
 
     Afterwards, recordings in ``needed`` that occur in fewer than ``each`` recipes get
-    more, so that each one can be used even if some of its sounds are dropped.
+    more, so that each one can be used even if some of its sounds are dropped. Every
+    loop of four or more bars gets a change halfway (:mod:`ession.kit.halfway`).
     """
     out = []
     if planner.stream == 0 and wanted.get("drums"):
@@ -915,4 +916,8 @@ def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra
             planner.wanted = name
             out.append(SOUNDS[planner.one(names)].plan(planner))
             planner.wanted = None
+    loops = [r for r in out if r.group not in ("hits", "changes") and r.bars >= 4]
+    ordered = [bool(set(r.sources) & set(planner.structure)) for r in loops]
+    for recipe, change in zip(loops, plan_changes(ordered, [planner.seed, planner.stream, 7])):
+        recipe.values["halfway"] = change
     return out

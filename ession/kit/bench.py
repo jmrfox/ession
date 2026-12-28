@@ -36,6 +36,9 @@ from ession.looplab.render import exact_tempo, step_samples
 from ession.looplab.slicer import Player, SliceSettings, render
 from ession.looplab.treatment import draw, stretched, treat
 
+EARLY = 0.003
+"""Seconds by which the attack of a hit can start before its line."""
+
 LEVELS = 5
 """Steps between order and disorder in a sound that breaks up and returns."""
 
@@ -96,11 +99,31 @@ class Bench:
                 return folded(pickle.load(file), self.tempo)  # written by this program itself
         return self.keep(("material", name), read)
 
-    def kept(self, name: str, bars: int, passage: float, slow: int, tape: bool) -> Material:
+    def _times(self, m: Material, slow: int) -> float:
+        """The speed at which a structural recording is played."""
+        return slow * (m.tempo / self.exact if m.tempo else 1.0)
+
+    def reaches(self, name: str, bars: int, slow: int = 1) -> bool:
+        """Whether a structural recording is long enough for ``bars`` without repeating."""
+        m = self.material(name)
+        return len(m.audio.data) - m.first_beat >= bars * self.bar / self._times(m, slow) - round(EARLY * self.rate)
+
+    def line(self, name: str, bars: int, passage: float, slow: int = 1) -> int | None:
+        """The sample at which a passage of a structural recording starts, or None if it is played whole."""
+        if not self.reaches(name, bars, slow):
+            return None
+        m = self.material(name)
+        size, early = bars * self.bar / self._times(m, slow), round(EARLY * self.rate)
+        data, first = m.audio.data, m.first_beat
+        lines = m.grid_lines(16) if m.tempo else np.arange(first, len(data), size / bars)
+        lines = [x for x in lines if x >= first - 1 and x + size <= len(data) + early] or [first]
+        return round(lines[min(int(passage * len(lines)), len(lines) - 1)])
+
+    def kept(self, name: str, bars: int, line: int | None, slow: int, tape: bool) -> Material:
         """The part of a structural recording that ``bars`` of the project need, from the start of a bar.
 
-        A recording that is longer gives a continuous passage, and ``passage``
-        from 0 to 1 says which. A shorter one is played whole and repeats after
+        A recording that is longer gives a continuous passage from ``line`` on
+        (:meth:`line`). A shorter one is played whole and repeats after
         a whole number of bars, or of beats if it is an exact loop. All distances
         between hits are later multiplied by one factor. ``tape`` does this here,
         and changes the pitch together with the speed. Otherwise every hit is
@@ -109,14 +132,11 @@ class Bench:
         changes its speed with ``slow``.
         """
         m = self.material(name)
-        times = slow * (m.tempo / self.exact if m.tempo else 1.0)
+        times = self._times(m, slow)
         size, beat = bars * self.bar / times, self.bar / 4 / times  # in samples of the recording
         data, first = m.audio.data, m.first_beat
-        early = round(0.003 * self.rate)  # the attack of a hit can start a little before the line
-        if len(data) - first >= size - early:
-            lines = m.grid_lines(16) if m.tempo else np.arange(first, len(data), 4 * beat)
-            lines = [x for x in lines if x >= first - 1 and x + size <= len(data) + early] or [first]
-            line = round(lines[min(int(passage * len(lines)), len(lines) - 1)])
+        early = round(EARLY * self.rate)
+        if line is not None:
             data = np.pad(data, ((early, early), (0, 0)))[line : line + round(size)]
         else:
             if m.is_loop:
@@ -142,9 +162,12 @@ class Bench:
                bars: int = 0, keep: dict | None = None) -> PieceSet:
         """The pieces of a recording. ``slow`` 2 reads its tempo as double, so that it is played
         at half speed. ``keep`` belongs to a structural recording (:meth:`kept`)."""
+        # Another choice between 0 and 1 often means the same passage, which is then cut only once.
+        part = (bars, self.line(name, bars, keep["passage"], slow), keep["tape"]) if keep else None
+
         def make():
-            if keep:
-                return cut(self.kept(name, bars, keep["passage"], slow, keep["tape"]), settings.cut, seed)
+            if part:
+                return cut(self.kept(name, bars, part[1], slow, keep["tape"]), settings.cut, seed)
             material = self.material(name)
             if slow > 1 and material.tempo:
                 beats = material.beats
@@ -154,7 +177,7 @@ class Bench:
                 material = replace(material, tempo=material.tempo * slow, beats=beats)
             return cut(material, settings.cut, seed)
 
-        key = ("pieces", name, repr(settings.cut), slow, bars if keep else 0, repr(keep),
+        key = ("pieces", name, repr(settings.cut), slow, part,
                seed if settings.cut.method == "grains" else 0)
         return self.keep(key, make)
 

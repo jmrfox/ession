@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -189,14 +190,21 @@ def stretched(x: np.ndarray, sr: int, times: float, semitones: float = 0.0) -> n
     """Make ``x`` ``times`` as long and move its pitch, independently.
 
     This uses the Rubber Band library through pedalboard. Very short
-    pieces are padded, because the method needs some sound to work with.
+    pieces are padded, because the method needs some sound to work with. It
+    is slow, so results are kept: many sounds use the same piece.
     """
     if times == 1.0 and semitones == 0.0:
         return x
+    return _stretch(x.astype(np.float32).tobytes(), x.shape[1], sr, times, semitones).copy()
+
+
+@lru_cache(maxsize=256)
+def _stretch(sound: bytes, channels: int, sr: int, times: float, semitones: float) -> np.ndarray:
+    x = np.frombuffer(sound, np.float32).reshape(-1, channels)
     target = max(8, int(round(len(x) * times)))
     short = max(0, 4096 - len(x))
     y = pb.time_stretch(
-        np.pad(x, ((0, short), (0, 0))).T.astype(np.float32), sr,
+        np.pad(x, ((0, short), (0, 0))).T, sr,
         stretch_factor=1.0 / times, pitch_shift_in_semitones=semitones,
         preserve_formants=False,
     ).T.astype(np.float64)[:target]

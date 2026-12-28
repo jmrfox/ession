@@ -324,6 +324,8 @@ def set_harshness(x: np.ndarray, rate: int, amount: float) -> np.ndarray:
     """
     if amount == 0 or not x.any():
         return x
+    if x.ndim == 2 and x.shape[1] == 2 and np.array_equal(x[:, 0], x[:, 1]):  # one channel is enough
+        return np.repeat(set_harshness(x[:, :1], rate, amount), 2, axis=1)
     n = len(x)
     hz = np.maximum(fft.rfftfreq(n, 1 / rate), 1e-3)
     spectrum = fft.rfft(x, axis=0)
@@ -341,9 +343,10 @@ def set_harshness(x: np.ndarray, rate: int, amount: float) -> np.ndarray:
     # New overtones above the highest possible frequency would come back as
     # wrong tones, so the peaks are flattened at a higher sample rate.
     times = max(2, int(np.ceil(352800 / rate)))
-    pushed = fft.irfft(given, n * times, axis=0) * times
+    # These transforms are large. 32 bits are enough for them, and take half the time.
+    pushed = fft.irfft(given.astype(np.complex64), n * times, axis=0).astype(np.float64) * times
     drive = 10 ** (24 * amount / 20) / np.abs(pushed).max()
-    bent = fft.rfft(_flattened(pushed * drive) / drive, axis=0)[: len(hz)] / times
+    bent = fft.rfft((_flattened(pushed * drive) / drive).astype(np.float32), axis=0)[: len(hz)] / times
     bent *= np.exp(1j * np.pi * hz / (rate * times))[:, None]  # half a sample earlier
     if n % 2 == 0:
         bent[-1] = 0  # the highest line cannot be stored correctly
@@ -364,5 +367,6 @@ def _flattened(x: np.ndarray) -> np.ndarray:
     whole = np.abs(x) + np.log1p(np.exp(-2 * np.abs(x)))
     step = x - np.roll(x, 1, axis=0)
     small = np.abs(step) < 1e-4
-    slope = (whole - np.roll(whole, 1, axis=0)) / np.where(small, 1, step)
-    return np.where(small, np.tanh(x - step / 2), slope)
+    out = (whole - np.roll(whole, 1, axis=0)) / np.where(small, 1, step)
+    out[small] = np.tanh(x[small] - step[small] / 2)
+    return out
