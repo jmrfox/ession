@@ -28,7 +28,7 @@ import soundfile as sf
 from ession import compiled
 from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
-from ession.kit import listen
+from ession.kit import halfway, listen
 from ession.kit.bench import Bench, material_file
 from ession.kit.choose import BASS_LOW, Measured, audible, choose, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
@@ -56,8 +56,9 @@ class KitSettings:
     """Project tempo in beats per minute. None takes it from the recordings."""
     sounds: int = 0
     """How many sounds the project gets. 0 depends on the number of recordings."""
-    bars: int = 4
-    """Usual length of a loop in bars. Some sounds are longer or shorter."""
+    bars: int = 8
+    """Usual length of a loop in bars. From 4 bars on, the second half repeats the
+    first one with a small change. Some sounds are longer or shorter."""
     wild: float = 0.5
     """0 stays close to the recordings, 1 changes them strongly."""
     seed: int = 1
@@ -92,8 +93,8 @@ class KitSettings:
             raise ValueError("The number of processes must be 0 (automatic) or more")
 
     def count(self, files: int) -> int:
-        """The number of sounds. Automatic gives 21 for 3 recordings and 52 for 20."""
-        return self.sounds or min(MOST_SOUNDS, max(round(16 + 1.8 * files), files))
+        """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most."""
+        return self.sounds or min(60, max(40, round(16 + 1.8 * files)))
 
 
 # ── Work that runs in other processes ───────────────────────────
@@ -129,6 +130,10 @@ class _Made:
     problem: str = ""
     seconds: float = 0.0
     """The time that it took to make the sound."""
+    halfway: dict[str, dict] = field(default_factory=dict)
+    """For each track, what changes in its second half, and by how many decibels."""
+    not_low: list[str] = field(default_factory=list)
+    """Tracks that were planned as low sounds and are not low."""
 
 
 _benches: dict[tuple, tuple[Bench, dict]] = {}
@@ -170,11 +175,14 @@ def _attempt(job: _MakeJob) -> _Made:
     bench, slow = _benches[key]
     recipe = job.recipe
     try:
-        tracks = SOUNDS[recipe.maker].make(bench, recipe)
+        def render(bench: Bench, recipe: Recipe) -> dict[str, np.ndarray]:
+            tracks = SOUNDS[recipe.maker].make(bench, recipe)
+            return {name: audible(data, job.rate) for name, data in tracks.items()}
+
+        tracks, changes = halfway.make(bench, recipe, render)
         for name in recipe.sources:
             if name not in slow:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
-        tracks = {name: audible(data, job.rate) for name, data in tracks.items()}
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
         if job.test and recipe.group == "bass" and not found.problem and found.low < BASS_LOW:
             found.problem = "it is not low enough for a bass"
@@ -187,7 +195,8 @@ def _attempt(job: _MakeJob) -> _Made:
                 path = Path(job.folder) / f"sound{job.number}_{i}.wav"
                 sf.write(path, data, job.rate, subtype="FLOAT")
                 files[name] = str(path)
-        return _Made(found, files, found.problem)
+        not_low = [n for n, share in found.lows.items() if n.startswith("low ") and share < BASS_LOW]
+        return _Made(found, files, found.problem, halfway=changes, not_low=not_low)
     except Exception as err:
         return _Made(None, {}, f"it could not be made ({err or type(err).__name__})")
 
@@ -462,8 +471,11 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
         group = recipe.group
         numbers[group] += 1
         own = []
+        for text in made.not_low:
+            recipe.title = recipe.title.replace(text, text.removeprefix("low "))
         for i, (part, file) in enumerate(made.files.items()):
             letter = "abcdefgh"[i] if len(made.files) > 1 else ""
+            part = part.removeprefix("low ") if part in made.not_low else part
             title = f"{GROUPS[group][0]} {numbers[group]:02d}{letter} {part or recipe.title}"[:48]
             tracks.append(Track(title, file, muted=True))
             own.append(title)
@@ -475,7 +487,7 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
                 audio.write(stems / f"{title.replace('/', '-')}.wav")
         m = made.measured
         sounds.append({"number": position, "tracks": own, "seconds": made.seconds, "pulse": m.pulse, "low_share": m.low,
-                       "filled": m.full, "peaks": list(m.peaks.values()), **recipe.as_dict()})
+                       "filled": m.full, "halfway": list(made.halfway.values()), "peaks": list(m.peaks.values()), **recipe.as_dict()})
     used = [n for n in credit if any(n in recipe.sources for recipe, _ in chosen)]
     tags = {"title": f"{stem} ({exact:.4f} BPM)", "comment": "Made from: " + "; ".join(credit[n] for n in used)}
     project = write_project(out / f"{stem}{EXTENSION}", tracks, exact, rate, tags)

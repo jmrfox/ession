@@ -46,7 +46,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add("--tempo", type=float, help="Project tempo in beats per minute (default: from the recordings)")
     add("--sounds", default="", metavar="N",
         help="How many sounds (default: depends on the number of files). With --again: which ones, such as 3,7")
-    add("--bars", type=int, default=4, choices=(1, 2, 4, 8, 16), help="Usual length of a loop (default 4)")
+    add("--bars", type=int, default=8, choices=(1, 2, 4, 8, 16), help="Usual length of a loop (default 8)")
     add("--wild", type=float, default=0.5, help="0 stays close to the recordings, 1 changes them strongly (default 0.5)")
     add("--groups", default="", metavar="A,B", help=f"Only these kinds of sounds: {', '.join(GROUPS)}")
     add("--stems", action="store_true", help="Also write every track as a WAV file")
