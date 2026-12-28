@@ -7,9 +7,10 @@ The three choices are independent of each other:
 3. what to do to each piece (:mod:`ession.looplab.treatment`), which is
    nothing by default.
 
-No sound is added that is not in the recording. The only change that is
-always made is to the volume of the finished loop: its highest peak is
-set to -1 decibel, and nothing else is evened out.
+No sound is added that is not in the recording. Two changes are always
+made. Sound that is too low to be heard is removed from the recording before
+it is cut, and the volume of the finished loop is set so that its highest
+peak is at -1 decibel. Nothing else is evened out.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import numpy as np
 from ession.audio import Audio
 from ession.looplab.cutting import CUTS, EDGE_SECONDS, CutSettings, Material, PieceSet, cut
 from ession.looplab.effects import place
+from ession.looplab.mixing import set_harshness
 from ession.looplab.ordering import (
     ORDERS,
     STEPS_PER_BAR,
@@ -29,11 +31,13 @@ from ession.looplab.ordering import (
     Grid,
     OrderSettings,
     arrange,
+    thinned,
+    until_next,
     usable,
 )
 from ession.looplab.pitch_track import NOTE_NAMES, find_key, move_in_key
 from ession.looplab.render import PEAK, step_samples
-from ession.looplab.treatment import EFFECTS, TreatSettings, draw, treat
+from ession.looplab.treatment import EFFECTS, TreatSettings, choked, draw, treat
 
 DEFAULT_TEMPO = 120.0
 """The project tempo if none was typed and no recording has a tempo."""
@@ -300,6 +304,26 @@ def variation_settings(settings: SliceSettings, index: int) -> SliceSettings:
     return out
 
 
+STRENGTH_SECONDS = 0.05
+SAME_MOMENT = 0.005
+"""Events that are closer than this (in seconds) count as one moment."""
+CHOKE_SECONDS = 0.005
+"""The shortest fade of a piece that is stopped by the next one."""
+
+
+def piece_strengths(pieces: PieceSet) -> np.ndarray:
+    """Loudness of each piece in decibels: that of its loudest 50 milliseconds."""
+    data, rate = pieces.material.audio.data, pieces.material.sample_rate
+    total = np.concatenate([[0.0], np.cumsum(np.mean(data**2, axis=1))])
+    width = int(STRENGTH_SECONDS * rate)
+    out = []
+    for p in pieces.pieces:
+        size = min(width, p.length)
+        sums = total[p.start + size : p.end + 1] - total[p.start : p.end + 1 - size]
+        out.append(10 * np.log10(max(float(sums.max()) / size, 0.0) + 1e-18))
+    return np.array(out)
+
+
 class Player:
     """Turns events into sound: it treats each piece and places it in a loop.
 
@@ -327,8 +351,9 @@ class Player:
         self.treated = self.notes_moved = 0
         self._cache: dict[tuple, tuple[np.ndarray, int]] = {}
 
-    def play(self, buffer: np.ndarray, event: Event, number: int) -> None:
-        """Add an event to a loop. ``number`` counts the events of the loop."""
+    def play(self, buffer: np.ndarray, event: Event, number: int, until: float = 0.0, choke: float = 0.0) -> None:
+        """Add an event to a loop. ``number`` counts the events of the loop.
+        ``choke`` shortens it at the next event of the track, after ``until`` samples."""
         sounds, t = self.sounds, self.settings
         sr = sounds.material.sample_rate
         piece = sounds.pieces[event.piece]
@@ -361,6 +386,8 @@ class Player:
         if t.even_loudness and not piece.silent:
             gain *= 10 ** (t.even_loudness * (self.loudest - piece.level_db) / 20)
         sound, lead = self._cache[name]
+        if choke:
+            sound = choked(sound, lead + int(round(until)), choke, int(CHOKE_SECONDS * sr))
         place(buffer, sound, int(round(event.start)) - lead, gain)
 
 
@@ -391,8 +418,22 @@ def render(
     player = Player(sounds, t, grid.step, excluded, s.seed, draws)
     count = max((e.voice for e in events), default=0) + 1
     voices = [np.zeros((grid.length, 2)) for _ in range(count)]
-    for number, event in enumerate(events):
-        player.play(voices[event.voice], event, number)
+    # An event keeps its number, so leaving out others does not change it.
+    numbers = range(len(events))
+    if s.order.thin:
+        strength = piece_strengths(sounds)
+        loud = [strength[e.piece] + 20 * np.log10(max(e.gain, 1e-6)) for e in events]
+        numbers = thinned(events, loud, s.order.thin, grid.step)
+        events = [events[i] for i in numbers]
+    gaps = [0.0] * len(events)
+    for voice in range(count if t.choke else 0):  # each voice is a track of its own
+        own = [i for i, e in enumerate(events) if e.voice == voice]
+        for i, gap in zip(own, until_next([events[i] for i in own], grid.length, SAME_MOMENT * sr)):
+            gaps[i] = gap
+    for number, event, until in zip(numbers, events, gaps):
+        player.play(voices[event.voice], event, number, until, t.choke)
+    if t.harshness:
+        voices = [set_harshness(x, sr, t.harshness) for x in voices]
 
     mix = np.sum(voices, axis=0)
     peak = max(float(np.abs(x).max()) for x in [mix, *voices])
@@ -410,6 +451,8 @@ def render(
         text += f", {player.notes_moved} notes moved within the key"
     if t.transpose:
         text += f", all pieces moved by {t.transpose:g} semitones"
+    if t.harshness:
+        text += f", harshness {t.harshness:+g}"
     return SliceVariation(
         index + 1, tempo, bars, sr, mix, voices if count > 1 else [], events, text + "."
     )

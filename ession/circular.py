@@ -127,20 +127,6 @@ def filter_loop(
     return fft.irfft(spectrum, size, axis=1).T[side : side + length]
 
 
-def without_rumble(audio: Audio, below: float = 25.0) -> Audio:
-    """Remove a constant offset and everything too low to be heard.
-
-    Some recordings have most of their energy there. It makes every
-    measurement of loudness or tone colour misleading, so it should be removed
-    before a sound is used. The timing stays the same, and a loop stays a loop.
-    """
-    data = filter_loop(audio.data, audio.sample_rate, lambda hz: 1 / np.sqrt(
-        1 + (below / np.maximum(hz, 1e-6)) ** 12))
-    out = Audio(data, audio.sample_rate, audio.bit_depth)
-    out.metadata = dict(audio.metadata)
-    return out
-
-
 def same_shape(a: Audio, b: Audio) -> None:
     """Raise an error if two loops cannot be combined sample by sample."""
     if a.sample_rate != b.sample_rate or a.data.shape != b.data.shape:

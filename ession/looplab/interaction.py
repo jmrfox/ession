@@ -21,7 +21,8 @@ C and so on, in the order in which they are given. A **direction** such as
 Nothing here is limited to two recordings.
 
 The result has one new **track** for each recording. All tracks have the
-same length, sample rate and tempo, and their sum is the mix. No sound is
+same length, sample rate and tempo, and their sum is the mix, unless room is
+made in the mix for covered tracks. No sound is
 added that is not in the recordings.
 """
 
@@ -45,15 +46,33 @@ from ession.looplab.imprinting import (
     ImprintSettings,
     imprint_tracks,
 )
-from ession.looplab.ordering import ORDERS, RHYTHMS, Event, Grid, arrange, usable
+from ession.looplab.mixing import (
+    INAUDIBLE,
+    audibility,
+    in_words,
+    make_room,
+    set_harshness,
+)
+from ession.looplab.ordering import (
+    ORDERS,
+    RHYTHMS,
+    Event,
+    Grid,
+    arrange,
+    thinned,
+    until_next,
+    usable,
+)
 from ession.looplab.render import PEAK, step_samples
 from ession.looplab.slicer import (
     PRESETS,
+    SAME_MOMENT,
     Player,
     Preset,
     Recipe,
     SliceSettings,
     loop_bars,
+    piece_strengths,
     project_tempo,
     set_field,
 )
@@ -87,10 +106,6 @@ CHOICES = {
     "order.method": ORDERS, "order.rhythm": RHYTHMS, "treat.fit": FITS,
 }
 """Controls with named options. The last three belong to a recording."""
-
-STRENGTH_SECONDS = 0.05
-SAME_MOMENT = 0.005
-"""Events of the leaders that are closer than this (in seconds) count as one."""
 
 CONTROL_RATE = 1000
 """Points per second at which loudness control follows the leader."""
@@ -246,6 +261,9 @@ class InteractionSettings:
     """Samples per second. None takes the highest of the recordings."""
     levels: str = "recorded"
     """See :data:`LEVELS`."""
+    room: float = 0.0
+    """Make room, from 0 to 1: a help for listening. It lets covered tracks be
+    heard in the played mix, and never changes the separate tracks."""
     variations: int = 6
     compare: str = "chance"
     """What differs between the variations (:data:`COMPARE`)."""
@@ -256,6 +274,7 @@ class InteractionSettings:
     seed: int = 0
 
     GROUPS = ("rhythm", "match", "control", "imprint")
+    """The interactions, which can be switched on and off."""
 
     def validate(self) -> None:
         count = len(self.recordings)
@@ -272,6 +291,7 @@ class InteractionSettings:
             value = getattr(getattr(self, group) if group else self, key)
             if key != "direction" and value not in options:
                 raise ValueError(f"{name} must be one of {tuple(options)}")
+        _check("", self, {"room": (0, 1)})
         if self.compare not in COMPARE:
             raise ValueError(f"compare must be one of {tuple(COMPARE)}")
         if self.tempo is not None and not 40 <= self.tempo <= 300:
@@ -492,18 +512,6 @@ class Recording:
         return self.strength - self.strength[self.allowed].max()
 
 
-def _strengths(pieces: PieceSet) -> np.ndarray:
-    data, rate = pieces.material.audio.data, pieces.material.sample_rate
-    total = np.concatenate([[0.0], np.cumsum(np.mean(data**2, axis=1))])
-    width = int(STRENGTH_SECONDS * rate)
-    out = []
-    for p in pieces.pieces:
-        size = min(width, p.length)
-        sums = total[p.start + size : p.end + 1] - total[p.start : p.end + 1 - size]
-        out.append(10 * np.log10(max(float(sums.max()) / size, 0.0) + 1e-18))
-    return np.array(out)
-
-
 def _loudness(pieces: PieceSet) -> float:
     """Average level of a recording in decibels, without its quiet parts.
 
@@ -537,7 +545,7 @@ def prepare_recordings(sets: list[PieceSet], settings: InteractionSettings) -> l
             pieces.measure_pitches()  # before the conversion, so that it is done only once
         pieces = at_rate(pieces, rate)
         allowed = usable(pieces, frozenset(own.excluded))
-        out.append(Recording(pieces, own, _strengths(pieces), allowed, len(out)))
+        out.append(Recording(pieces, own, piece_strengths(pieces), allowed, len(out)))
     if settings.levels == "equal":
         level = [_loudness(r.pieces) for r in out]
         for r, own_level in zip(out, level):
@@ -771,13 +779,21 @@ class Interaction:
     bars: int
     sample_rate: int
     tracks: list[np.ndarray]
-    """One for each recording. Stored with 32 bits to save memory."""
+    """One for each recording. Stored with 32 bits to save memory. Make room
+    never changes them."""
     events: list[list[TrackEvent]]
     description: str
     warnings: list[str] = field(default_factory=list)
+    audible: list[float] = field(default_factory=list)
+    """The audibility of each track in the mix that is played, from 0 to 1."""
+    played: np.ndarray | None = None
+    """The mix with room made for covered tracks, if that is switched on."""
 
     @property
     def mix(self) -> np.ndarray:
+        """The mix that is played: the sum of the tracks, unless room was made."""
+        if self.played is not None:
+            return self.played.astype(np.float64)
         return np.sum([t.astype(np.float64) for t in self.tracks], axis=0)
 
     def audio(self, track: int | None = None) -> Audio:
@@ -837,30 +853,58 @@ def render_interaction(
         for i, r in enumerate(recordings)
     ]
     sound = [np.zeros((grid.length, 2)) for _ in range(count)]
-    for buffer, events in zip(sound, tracks):
-        for number, e in enumerate(events):
-            players[e.source].play(buffer, replace(e, gain=e.gain * recordings[e.source].scale), number)
+    for i, (events, own) in enumerate(zip(list(tracks), recordings)):
+        # An event keeps its number, so leaving out others does not change it.
+        numbers = range(len(events))
+        if thin := own.settings.order.thin:
+            loud = [
+                recordings[e.source].strength[e.piece]
+                + 20 * np.log10(max(e.gain * recordings[e.source].scale, 1e-6)) for e in events
+            ]
+            numbers = thinned(events, loud, thin, grid.step)
+            tracks[i] = events = [events[k] for k in numbers]
+        choke = own.settings.treat.choke
+        gaps = until_next(events, grid.length, SAME_MOMENT * rate) if choke else [0.0] * len(events)
+        for number, e, until in zip(numbers, events, gaps):
+            players[e.source].play(
+                sound[i], replace(e, gain=e.gain * recordings[e.source].scale), number, until,
+                choke,
+            )
 
     warnings = []
     muted: set[int] = set()
-    leading = sound  # a muted track still controls the loudness of others
-    if s.imprint.on:
-        links = pairs(s.imprint.direction, count)
-        printed = imprint_tracks(sound, tracks, links, recordings, s.imprint, memo or Memo())
+    links = pairs(s.imprint.direction, count) if s.imprint.on else []
+    leaders, followers = {a for a, _ in links}, {f for _, f in links}
+
+    def harsher(i: int, x: np.ndarray) -> np.ndarray:
+        return set_harshness(x, rate, recordings[i].settings.treat.harshness)
+
+    # An imprint evens out its follower, so the harshness of that comes afterwards.
+    leading = [x if i in followers - leaders else harsher(i, x) for i, x in enumerate(sound)]
+    if not links:
+        sound = leading
+    else:
+        printed = imprint_tracks(sound, leading, tracks, links, recordings, s.imprint, memo or Memo())
         muted = printed.muted
-        leading = [old if i in muted else new for i, (old, new) in enumerate(zip(sound, printed.sound))]
-        sound = printed.sound
+        sound = [harsher(i, x) if i in followers else x for i, x in enumerate(printed.sound)]
+        # A muted track still controls the loudness of others.
+        leading = [old if i in muted else new for i, (old, new) in enumerate(zip(leading, sound))]
         for f in sorted(printed.replaced):
             changed = [
                 NAMES[name] for name, place in (("rhythm", 1), ("match", 0))
                 if getattr(s, name).on
                 and f in [link[place] for link in pairs(getattr(s, name).direction, count)]
             ]
+            own = recordings[f].settings
+            if own.order.thin:
+                changed.append("leaving out of weak hits")
+            if own.treat.choke and s.imprint.method != "hits":
+                changed.append("shortening of pieces")
             if changed:
                 warnings.append(
                     f"Track {LABELS[f]} is made from a passage of its recording, so the "
-                    f"{' and '.join(changed)} of {LABELS[f]} cannot be heard. Use its track as the "
-                    "sound of the imprint to hear both."
+                    f"{', '.join(changed)} of {LABELS[f]} cannot be heard. Use its track as the "
+                    "sound of the imprint to hear this."
                 )
         tracks = [[] if i in printed.replaced else events for i, events in enumerate(tracks)]
     if s.control.on:
@@ -881,23 +925,44 @@ def render_interaction(
                     )
             gains[f] = gains[f] * control_gain(amounts[a], s.control)
         sound = [x * gain[:, None] for x, gain in zip(sound, gains)]
-    sound = [
-        (x * 10 ** (r.settings.volume / 20)).astype(np.float32) for x, r in zip(sound, recordings)
-    ]
+    sound = [x * 10 ** (r.settings.volume / 20) for x, r in zip(sound, recordings)]
+    sound = [x.astype(np.float32) for x in sound]
+    heard_as = make_room(sound, rate, s.room)
+    played = np.sum(heard_as, axis=0, dtype=np.float64).astype(np.float32) if s.room else None
+    audible = audibility(heard_as, rate)
     for i, x in enumerate(sound):
         if not x.any() and i not in muted:
             why = "no event is left in it"
             if s.imprint.on and i in [f for _, f in pairs(s.imprint.direction, count)]:
                 why = "the imprint has no sound, because one of its two sounds is silent"
             warnings.append(f"Track {LABELS[i]} is silent: {why}.")
+        elif i not in muted and audible[i] < INAUDIBLE:
+            warnings.append(
+                f"Track {LABELS[i]} is practically inaudible in the mix, because the other tracks "
+                "cover it. Its own file is not affected. To hear it in the mix, "
+                + ("raise Make room (room)." if s.room < 1 else "raise its volume or lower the others.")
+            )
     active = s.active()
     style = " + ".join(NAMES[a] for a in active) or "no interaction"
     text = _describe_result(s, tracks, count, muted)
     if any(p.treated for p in players):
         text += f" {sum(p.treated for p in players)} events with effects."
+    if s.room:
+        text += f" Make room: {s.room:g}, only in the mix that is played."
+    changed = [
+        f"{LABELS[i]} {r.settings.treat.harshness:+g}"
+        for i, r in enumerate(recordings) if r.settings.treat.harshness
+    ]
+    if changed:
+        text += f" Harshness: {', '.join(changed)}."
+    heard = ", ".join(
+        f"{LABELS[i]} {in_words(v)} ({v:.0%})" for i, v in enumerate(audible) if i not in muted
+    )
+    text += f" In the mix: {heard}."
     if special:
         text = f"{special}. {text}"
-    return Interaction(index + 1, style, s, tempo, bars, rate, sound, tracks, text, warnings)
+    return Interaction(index + 1, style, s, tempo, bars, rate, sound, tracks, text, warnings, audible,
+                       played)
 
 
 def _describe_result(s: InteractionSettings, tracks: list[list[TrackEvent]], count: int,
@@ -931,7 +996,7 @@ def make_interactions(
     """Make all variations.
 
     One single volume is used for all tracks of all variations. It puts the
-    highest peak of any track or mix at -1 decibel. The balance between the
+    highest peak of any track, or sum of tracks, at -1 decibel. The balance between the
     tracks is therefore kept, the tracks add up to the mix, and variations
     can be compared without a jump in level.
     """
@@ -942,10 +1007,17 @@ def make_interactions(
     made = [
         render_interaction(recordings, settings, tempo, bars, i, memo) for i in range(settings.count())
     ]
-    peak = max(float(np.abs(x).max()) for m in made for x in [m.mix, *m.tracks])
+    peak = max(
+        float(np.abs(x).max()) for m in made for x in [np.sum(m.tracks, axis=0, dtype=float), *m.tracks]
+    )
     if peak > 0:
         for m in made:
             m.tracks = [(x * (PEAK / peak)).astype(np.float32) for x in m.tracks]
+        # Mixes with more room can have higher peaks. The tracks do not depend on that.
+        loud = [m for m in made if m.played is not None]
+        highest = max([peak, *(float(np.abs(m.played).max()) for m in loud)])
+        for m in loud:
+            m.played = (m.played * (PEAK / highest)).astype(np.float32)
     return made
 
 

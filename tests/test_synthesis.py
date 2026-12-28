@@ -5,7 +5,7 @@ import pytest
 
 from ession import Audio
 from ession.circular import (
-    add_wrapped, as_loop, convolve_loop, from_spectra, smooth, spectra, without_rumble,
+    add_wrapped, as_loop, convolve_loop, from_spectra, smooth, spectra,
 )
 from ession.imprint import (
     band_curves, common_spectrum, convolve_hits, evened, rebuild, transfer_envelope, vocode,
@@ -87,12 +87,6 @@ def test_convolution_and_adding_wrap_around():
     y = np.zeros((4, 1))
     add_wrapped(y, np.ones((10, 1)), 3)  # longer than the loop itself
     assert y[:, 0].tolist() == [3, 2, 2, 3]
-
-
-def test_removing_rumble_keeps_what_can_be_heard():
-    heard = tone(200)
-    out = without_rumble(loop(heard - 0.2 + tone(5)))
-    assert np.allclose(out.data[:, 0], heard, atol=1e-3)
 
 
 def test_smoothing_keeps_the_mean():

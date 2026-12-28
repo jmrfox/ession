@@ -36,9 +36,9 @@ The presets work with any recordings. They come from a trial in which the person
 
 - The imprint becomes the new track of the **follower**. It gets the typical level of the leader, because it takes over the leader's part.
 - The leader's own track is **muted**, so that only the imprint is heard. `imprint.keep=yes` also keeps it. The file of a muted track exists and is silent.
-- The mix is still the exact sum of the tracks, so an [Audacity project](19-audacity-projects.md) sounds the same.
+- The mix is still the exact sum of the tracks, so an [Audacity project](19-audacity-projects.md) sounds the same. The one exception is [Make room](18-two-recordings.md#make-room-a-help-for-listening), which changes only the mix that is played. A muted track counts neither there nor in the report of how audible each track is.
 - With `ab,ba`, both recordings lead and follow, so none is muted. Both imprints use the tracks as they were *before*, so there is no feedback. If one follower has several leaders, such as `ac,bc`, the leaders are added up first.
-- No limiter and no distortion is used. Like all variations, imprints are only made louder or quieter as a whole.
+- No limiter is used, and distortion only if you raise the harshness of a recording. Like all variations, imprints are only made louder or quieter as a whole.
 
 ### The sound of the follower
 
@@ -48,6 +48,15 @@ The presets work with any recordings. They come from a trial in which the person
 - `passage` is a continuous passage of the recording, repeated without a gap. It is best for alarms, machines and drones, and the presets use it. **Limitation:** the order of the pieces, the rhythm and the matching of the follower cannot be heard then. A warning says so if you combine them.
 
 By default the program finds a passage that is loud and has few pauses. It compares blocks of 50 milliseconds, counts everything 30 decibels below the loudest block as a pause, and takes the place with the highest average level in decibels. To choose it yourself, set `imprint.find=no`, `imprint.position` from 0 (the start of the recording) to 1 (its end) and `imprint.length` in seconds. Excluded pieces are left out. **Limitation:** the passage keeps its own speed. If it has a rhythm, that rhythm does not fit the project tempo.
+
+### Harshness and fewer hits
+
+The settings of each recording from [page 18](18-two-recordings.md#audible-less-crowded-softer-or-harsher) also work with an imprint:
+
+- **Harshness of the leader** changes the leader's track before the imprint, so the imprint takes on some of it. **Harshness of the follower** changes the finished imprint. Before the imprint it would mostly be evened out again.
+- **Leaving out weak hits** of the leader leaves them out of the imprint too.
+- **Stopping a piece when the next one starts** shortens the pieces in the track of a recording. With the method `hits`, this setting of the follower stops what rings on when the next hit starts.
+- **Limitation:** a `passage` has no separate hits. Leaving out hits of the follower then has no effect, and stopping its pieces has one only with `hits`. A warning says so.
 
 ## The mathematics
 
@@ -105,7 +114,7 @@ An imprint can only use frequencies that the follower has. A drone of a few tone
 
 ## Where the imprint stands in the order of the steps
 
-The order is: cutting and ordering; rhythm; matching; placing the pieces; **imprint**; loudness control; the volume of each track. I chose it by measurement:
+The order is: cutting and ordering; rhythm; matching; placing the pieces; harshness; **imprint** (then the harshness of the follower); loudness control; the volume of each track. I chose it by measurement:
 
 - **After ordering.** With the leader's pieces in a new random order, the loudness of an imprint made afterwards matched the leader with a correlation of 0.91 (1 is a perfect match). An imprint of the recording in its old order matched with only 0.24.
 - **Before loudness control.** I lowered the follower by 24 decibels in half of the loop. If this came before the imprint, 0.3 decibels of it were left with `tone`, 2.4 with `bands` and 14.4 with `shared`, because the imprint evens out the follower. If it came after, all 24 were left.
@@ -159,7 +168,7 @@ The functions in `ession.imprint` work without the loop lab. They take two loops
 
 - [`ession/imprint.py`](../ession/imprint.py) holds the five methods, [`ession/circular.py`](../ession/circular.py) the tools that treat a loop as a circle, and [`ession/looplab/imprinting.py`](../ession/looplab/imprinting.py) the settings, the presets and the passages.
 - A window that reaches over the end of the loop reads on from its start, so an imprint repeats without a click.
-- Everything below 25 hertz is removed from both sounds first, and from the imprint. It cannot be heard, and one recording in the trial had most of its energy there.
+- Sound that is too low to be heard is removed from every recording when it is loaded ([page 18](18-two-recordings.md#sound-that-is-too-low-to-be-heard)). The methods can create some of it again, so the same filter is also used once on the finished imprint.
 - Analyses and finished imprints are kept while a set of variations is made. If you change only the amount or the volume in steps, the imprint is computed once.
 
 Computing times on one desktop computer, for real recordings and without the time for cutting them:

@@ -64,6 +64,7 @@
 
 - [x] **Slicer** — Cut one recording, order the pieces, and change them only if asked (`ession.looplab`, pages 15 and 16).
 - [ ] **Two or more recordings** — Let recordings interact: the rhythm of one with the sounds of another, matching pieces, loudness control, shared pitch or spectrum, call and response. **Partial:** rhythm, matching, loudness control (page 18) and imprinting (page 20) exist; shared pitch or spectrum and call and response do not. The page takes two recordings, and the command line up to eight.
+- [x] **Audible layers** — Report how audible each track is, make room for covered tracks in the played mix only, leave out weak hits, shorten overlapping pieces, and set the harshness of each recording (page 18). **Not yet judged by listening.**
 - [x] **Audacity project** — Write an Audacity project with one track for each recording.
 - [ ] **Auto kit** — The automatic drum kit gives similar drums for different recordings. It is kept as a separate feature that is off by default.
 

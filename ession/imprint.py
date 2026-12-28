@@ -27,14 +27,14 @@ of a sound when many versions are made.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 import numpy as np
 from scipy import fft
 
 from ession.audio import Audio
 from ession.circular import (
-    QUIET, Memo, convolve_loop, filter_loop, frame_size, from_spectra, same_shape, smooth, spectra,
+    QUIET, Memo, add_wrapped, filter_loop, frame_size, from_spectra, same_shape, smooth, spectra,
 )
 
 
@@ -232,7 +232,7 @@ def common_spectrum(
 
 def convolve_hits(
     loop: Audio, starts: Sequence[int], pieces: Sequence[Audio], decay: float = 0.4,
-    flatten: float = 0.5,
+    flatten: float = 0.5, shorten: Callable[[np.ndarray, int], np.ndarray] | None = None,
 ) -> Audio:
     """Let each hit of a loop ring through its own piece of another recording.
 
@@ -240,7 +240,9 @@ def convolve_hits(
     turn. ``decay`` is the time in seconds in which a piece fades by 60
     decibels. Convolution multiplies two spectra, so low frequencies soon
     drown everything else. ``flatten`` from 0 to 1 says how far the overall
-    outline of each piece's spectrum is evened out against that.
+    outline of each piece's spectrum is evened out against that. ``shorten``
+    gets the sound of each hit and the sample at which the next hit starts, and
+    can cut off what rings on.
     """
     _check_share("flatten", flatten)
     order = np.unique(np.asarray(starts, dtype=int) % len(loop))
@@ -252,17 +254,21 @@ def convolve_hits(
     for number, piece in enumerate(pieces):
         if piece.sample_rate != loop.sample_rate:
             raise ValueError("The pieces need the sample rate of the loop")
-        # A loop that holds only the hits which this piece answers.
-        part = np.zeros(len(loop))
-        for start, end in list(zip(order, ends))[number :: len(pieces)]:
-            shape = np.interp(np.arange(-edge, end - start), [-edge, 0, end - start - edge,
-                                                              end - start], [0, 1, 1, 0])
-            part[np.arange(start - edge, end) % len(loop)] += shape
         response = evened(piece.to_stereo(), flatten).data
         response *= 10 ** (-3 * np.arange(len(piece)) / (decay * loop.sample_rate))[:, None]
         response[-edge:] *= np.linspace(1, 0, min(edge, len(response)))[:, None]
         response /= np.sqrt(np.sum(response**2)) + QUIET
-        out += convolve_loop(loop.data * part[:, None], response)
+        for start, end in list(zip(order, ends))[number :: len(pieces)]:
+            shape = np.interp(np.arange(-edge, end - start), [-edge, 0, end - start - edge,
+                                                              end - start], [0, 1, 1, 0])
+            hit = loop.data[np.arange(start - edge, end) % len(loop)] * shape[:, None]
+            size = fft.next_fast_len(len(hit) + len(response) - 1, real=True)
+            sound = fft.irfft(
+                fft.rfft(hit.T, size, axis=1) * fft.rfft(response.T, size, axis=1), size, axis=1
+            ).T[: len(hit) + len(response) - 1]
+            if shorten:
+                sound = shorten(sound, len(hit))
+            add_wrapped(out, sound, start - edge)
     return _result(out, loop)
 
 
