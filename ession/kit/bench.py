@@ -1,0 +1,229 @@
+"""The one place where the kit uses the other parts of ession.
+
+The kinds of sounds in :mod:`ession.kit.recipes` call the methods of a
+:class:`Bench`, which knows the prepared recordings and the grid of the
+project. If the loop lab or the imprints get new controls, only the values
+in the recipes change, because all settings are passed on by their names.
+
+Every method returns stereo sound that lasts a whole number of bars and
+whose end leads into its start, except where it says otherwise.
+"""
+
+from __future__ import annotations
+
+import pickle
+from collections import OrderedDict
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+
+from ession.audio import Audio
+from ession.circular import Memo, as_loop
+from ession.looplab.cutting import Material, PieceSet, cut
+from ession.looplab.interaction import (
+    ControlSettings,
+    InteractionSettings,
+    RecordingSettings,
+    control_amount,
+    prepare_recordings,
+    render_interaction,
+)
+from ession.looplab.ordering import Event, Grid, arrange, usable
+from ession.looplab.render import exact_tempo, step_samples
+from ession.looplab.slicer import Player, SliceSettings, render
+from ession.looplab.treatment import draw, stretched, treat
+
+LEVELS = 5
+"""Steps between order and disorder in a sound that breaks up and returns."""
+
+
+def material_file(folder: str | Path, name: str) -> Path:
+    return Path(folder) / f"{name}.material"
+
+
+def folded(material: Material, tempo: float) -> Material:
+    """Read the tempo of a steady recording as double or half, if that is nearer.
+
+    A loop of 80 beats per minute is then played at 0.86 times its speed in
+    a project with 137, and not at 1.7 times.
+    """
+    if not material.tempo or material.beats is not None:
+        return material
+    own, loop = material.tempo, material.is_loop
+    while tempo / own > 2**0.5 and own * 2 <= 300:
+        own *= 2
+    while tempo / own < 2**-0.5 and own / 2 >= 40:
+        beats = round(len(material.audio) * own / 60 / material.sample_rate)
+        loop = loop and beats % 2 == 0
+        own /= 2
+    return replace(material, tempo=own, is_loop=loop, joins=material.joins and loop)
+
+
+class Bench:
+    """The prepared recordings, and the grid that all sounds share."""
+
+    def __init__(self, folder: str | Path, tempo: float, rate: int) -> None:
+        self.folder, self.tempo, self.rate = Path(folder), tempo, rate
+        self.step = step_samples(tempo, rate)
+        self.bar = 16 * self.step
+        self.exact = exact_tempo(tempo, rate)
+        self.memo = Memo(250_000_000)
+        self._kept: OrderedDict[tuple, object] = OrderedDict()
+
+    def _keep(self, key: tuple, make: Callable[[], object], most: int = 10):
+        if key not in self._kept:
+            self._kept[key] = make()
+        self._kept.move_to_end(key)
+        while len(self._kept) > most:
+            self._kept.popitem(last=False)
+        return self._kept[key]
+
+    # The recordings
+
+    def material(self, name: str) -> Material:
+        def read():
+            with material_file(self.folder, name).open("rb") as file:
+                return folded(pickle.load(file), self.tempo)  # written by this program itself
+        return self._keep(("material", name), read)
+
+    def pieces(self, name: str, settings: RecordingSettings | SliceSettings, seed: int) -> PieceSet:
+        key = ("pieces", name, repr(settings.cut), seed if settings.cut.method == "grains" else 0)
+        return self._keep(key, lambda: cut(self.material(name), settings.cut, seed))
+
+    def slice_settings(self, values: dict, bars: int, seed: int) -> SliceSettings:
+        out = SliceSettings(tempo=self.tempo, bars=bars, variations=1, seed=seed)
+        for key, value in values.items():
+            out.set(key, value)
+        return out
+
+    # The sounds
+
+    def track(self, name: str, values: dict, bars: int, seed: int) -> np.ndarray:
+        """One recording, cut, ordered and treated."""
+        settings = self.slice_settings(values, bars, seed)
+        return render(self.pieces(name, settings, seed), settings).mix
+
+    def interact(self, names: list[str], own: list[dict], between: dict, bars: int, seed: int) -> list[np.ndarray]:
+        """Recordings that act on each other: one track for each."""
+        settings = InteractionSettings(
+            recordings=[RecordingSettings() for _ in names], tempo=self.tempo, bars=bars,
+            rate=self.rate, levels="equal", variations=1, seed=seed,
+        )
+        for group in settings.GROUPS:
+            getattr(settings, group).on = False
+        for recording, values in zip(settings.recordings, own):
+            for key, value in values.items():
+                recording.set(key, value)
+        for key, value in between.items():
+            settings.set(key, value)
+        settings.validate()
+        sets = [self.pieces(n, r, seed) for n, r in zip(names, settings.recordings)]
+        made = render_interaction(
+            prepare_recordings(sets, settings), settings, self.tempo, bars, memo=self.memo)
+        return [track.astype(np.float64) for track in made.tracks]
+
+    def passage(self, name: str, start: float, bars: int, semitones: float = 0) -> np.ndarray:
+        """A passage of a recording that repeats without a gap."""
+        audio = self.material(name).audio
+        seconds = bars * self.bar / self.rate
+        first = min(round(start * self.rate), max(0, len(audio) - round((seconds + 0.3) * self.rate)))
+        data = audio.data[first : first + round((seconds + 0.3) * self.rate)]
+        if semitones:
+            data = stretched(data, self.rate, 1.0, semitones)
+        return as_loop(Audio(data, self.rate, 32), seconds, self.rate, fade=0.12).data
+
+    def loudness(self, sound: np.ndarray, release: float = 120.0) -> np.ndarray:
+        """How loud a track is at each sample, from 0 to 1, as a control for another sound."""
+        return control_amount(sound, self.rate, ControlSettings(range=18.0, release=release))
+
+    def swing(self, bars: int) -> np.ndarray:
+        """A curve that rises from 0 to 1 in the middle, and falls back to 0."""
+        return 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(bars * self.bar) / (bars * self.bar))
+
+    def breaking(self, name: str, values: dict, bars: int, seed: int) -> np.ndarray:
+        """A pattern that starts in order, breaks up bar by bar, and returns.
+
+        The pattern is arranged several times with the same random numbers
+        and a growing chance of change and of effects. A larger chance only
+        adds changes, so each step is the one before with a little more
+        disorder. Every bar is taken from the step that belongs to it.
+        """
+        grid = Grid(self.step, bars)
+        out = np.zeros((grid.length, 2))
+        wanted = [round((1 - abs(2 * bar / bars - 1)) * (LEVELS - 1)) for bar in range(bars)]
+        for level in sorted(set(wanted)):
+            settings = self.slice_settings(values, bars, seed)
+            share = level / (LEVELS - 1)
+            settings.order.change *= share
+            settings.order.evolve *= share
+            settings.order.rests *= share
+            settings.treat.chance = {k: v * share for k, v in settings.treat.chance.items()}
+            settings.validate()
+            pieces = self.pieces(name, settings, seed)
+            player = Player(pieces, settings.treat, grid.step, seed=seed, longest=self.bar)
+            for number, event in enumerate(arrange(pieces, pieces, settings.order, grid, seed=seed)):
+                if wanted[min(int(event.start // self.bar), bars - 1)] == level:
+                    player.play(out, event, number)
+        return out
+
+    def roll(self, name: str, values: dict, steps: list[float], seed: int, choices: int = 2) -> np.ndarray:
+        """Strong pieces in ever shorter steps, which get louder.
+
+        ``steps`` are the distances between the hits in sixteenth notes.
+        """
+        bars = max(1, round(sum(steps) / 16))
+        settings = self.slice_settings({**values, "treat.fit": "cut"}, bars, seed)
+        pieces = self.pieces(name, settings, seed)
+        allowed = sorted(usable(pieces), key=lambda i: -pieces.pieces[i].level_db)[:12]
+        chosen = np.random.default_rng([seed, 5]).permutation(allowed)[:choices]
+        player = Player(pieces, settings.treat, self.step, seed=seed)
+        out, at = np.zeros((bars * self.bar, 2)), 0.0
+        for number, size in enumerate(steps):
+            gain = 0.4 + 0.6 * at / (16 * bars)
+            piece = int(chosen[number % len(chosen)])
+            player.play(out, Event(at * self.step, size * self.step, piece, gain), number)
+            at += size
+        return out
+
+    def swell(self, name: str, start: float, bars: int, backwards: bool, pattern: list[int]) -> np.ndarray:
+        """A sound that grows until the end of its last bar.
+
+        ``pattern`` holds a 1 for every sixteenth note that is heard. It
+        fades in during the first half, so that the growth gets a pulse.
+        """
+        length = bars * self.bar
+        data = self.passage(name, start, bars)
+        if backwards:
+            data = data[::-1]
+        place = np.arange(length) / length
+        gate = np.repeat(np.array(pattern, dtype=float), self.step)
+        gate = np.tile(gate, -(-length // len(gate)))[:length]
+        width = max(3, round(0.004 * self.rate))
+        gate = np.convolve(gate, np.hanning(width) / np.hanning(width).sum(), mode="same")
+        depth = np.clip(2 * place, 0, 1)
+        gain = 10 ** (-36 * (1 - place) / 20) * (1 - depth * (1 - gate) * 0.9)
+        gain[-width:] *= np.linspace(1, 0, width)
+        return data * gain[:, None]
+
+    def hit(self, name: str, values: dict, choice: float, seed: int) -> np.ndarray:
+        """One strong piece that starts exactly at the start of a bar and fades out in it.
+
+        ``choice`` from 0 to 1 picks one of the pieces that stand out.
+        """
+        settings = self.slice_settings(values, 1, seed)
+        pieces = self.pieces(name, settings, seed)
+        allowed = sorted(usable(pieces), key=lambda i: -pieces.pieces[i].level_db)
+        allowed = allowed[: max(1, -(-2 * len(allowed) // 3))]
+        number = allowed[min(int(choice * len(allowed)), len(allowed) - 1)]
+        edge = int(0.002 * pieces.material.sample_rate)
+        raw = pieces.raw(number)[: self.bar + edge]
+        sound, lead = treat(raw, self.rate, settings.treat, draw(settings.treat, [seed, 0, 1, number]),
+                            self.bar, self.step, pieces.fade, edge)
+        sound = sound[lead : lead + self.bar].copy()
+        short = min(len(sound), max(2, round(0.0005 * self.rate)))
+        sound[:short] *= np.linspace(0, 1, short)[:, None]
+        tail = min(len(sound), round(0.08 * self.rate))
+        sound[-tail:] *= np.linspace(1, 0, tail)[:, None]
+        return np.pad(sound, ((0, self.bar - len(sound)), (0, 0)))

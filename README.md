@@ -54,6 +54,7 @@ necessary.
 | `LSystem` | Rewrites a short text again and again with rules, so it grows in a self-similar (fractal) way, then reads it as a melody: play a note or rest, step up or down a scale, make notes longer or shorter, and return to an earlier pitch. |
 | `ToneGraph` | A network of pitches joined by one-way, weighted arrows. Makes melodies by a random walk (heavier arrows are more likely), the shortest or most likely route between two pitches, or an Eulerian path (a route that uses every arrow once). |
 | `ession.looplab` | The loop lab: cuts one recording into pieces, puts them in a new order, optionally changes them, and writes the result as exact loops (see below). |
+| `ession.kit` | Makes one Audacity project full of different sounds from a folder of recordings (see below). |
 | `ession.audacity` | Writes an Audacity project from a list of tracks, with volume, left-right position and start time for each (see below). |
 
 ## Examples
@@ -199,6 +200,22 @@ random walk stops early if it reaches a pitch with no arrows leaving it, and
 an L-system's text can grow very fast, so use few `iterations`. The setting
 `max_notes` limits how many notes are played, not how far the text grows.
 
+### Song kits: from a folder of recordings to one Audacity project
+
+```sh
+uv run scripts/song_kit.py my_sounds
+```
+
+This listens to every sound file in the folder `my_sounds`, makes a varied set
+of new sounds from them, and writes one project for Audacity (a free program
+for mixing sound) into `audio/kits/my_sounds/`. The project holds drum loops,
+percussion, bass lines, textures, single hits and transitions. All of them have
+one tempo and start on a bar line, so you can move and layer them at once. No
+setting is needed. `--seed 2` makes another set from the same files, and
+`--help` explains the other options. The page in the browser has a tab for this
+too (see the next section). [Page 21 of the guide](docs/21-song-kits.md)
+explains what is in a kit and how the sounds are chosen.
+
 ### The loop lab: new loops from one recording
 
 The loop lab cuts one sound file (WAV, FLAC or MP3) into pieces, plays the
@@ -326,6 +343,8 @@ Audacity 4 first makes a converted copy. Older versions cannot open it.
   graph examples (see above).
 - `loop_lab.py` cuts one sound file into pieces and makes new loops, or lets
   several act on each other (see above).
+- `song_kit.py` makes an Audacity project from a folder of recordings (see
+  above).
 - `loop_lab_gui.py` opens the loop lab as a page in the browser (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of

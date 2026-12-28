@@ -25,6 +25,7 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 import gradio as gr
 
 from ession.audio import Audio
+from ession.kit.gui import kit_tab
 from ession.looplab import session
 from ession.looplab.gui_interaction import interaction_tab
 from ession.looplab.gui_parts import (
@@ -226,6 +227,8 @@ def build_page(work: Path) -> gr.Blocks:
             _one_recording(work, numbers)
         with gr.Tab("Two recordings"):
             interaction_tab(work, numbers)
+        with gr.Tab("Song kit"):
+            kit_tab()
     return page
 
 

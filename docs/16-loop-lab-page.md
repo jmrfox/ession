@@ -2,7 +2,7 @@
 
 Previous: [The loop lab](15-loop-lab.md) · [Index](README.md) · Next: [The auto kit](17-auto-kit.md)
 
-The loop lab cuts a recording into pieces and makes new loops from them. This page explains how to use it in the browser. [Page 15](15-loop-lab.md) explains the methods behind the controls. The page has two tabs. **One recording** is described first, and **Two recordings** [further below](#two-recordings).
+The loop lab cuts a recording into pieces and makes new loops from them. This page explains how to use it in the browser. [Page 15](15-loop-lab.md) explains the methods behind the controls. The page has three tabs. **One recording** is described first, and **Two recordings** [further below](#two-recordings). **Song kit** makes a whole project from a folder of recordings and has [its own page](21-song-kits.md).
 
 ## Starting and stopping
 

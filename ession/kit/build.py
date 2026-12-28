@@ -1,0 +1,502 @@
+"""From a folder of recordings to one Audacity project.
+
+The steps are: listen to every file, choose the tempo, plan more sounds than
+needed, make them, drop the bad ones, keep a varied set, and write the
+project with a list of all settings beside it. Listening and making run in
+several processes at once.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pickle
+import shutil
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+from ession.audacity import EXTENSION, Track, write_project
+from ession.audio import Audio
+from ession.kit import listen
+from ession.kit.bench import Bench, material_file
+from ession.kit.choose import Measured, choose, measure, slow_copy
+from ession.kit.listen import KINDS, Heard
+from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
+
+LAYOUTS = {
+    "tour": "One after another in time, so that pressing play gives a tour of all sounds",
+    "start": "Everything at the start, muted",
+}
+MOST_SOUNDS = 120
+"""The largest number of sounds in one project."""
+
+THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+
+Progress = Callable[[float, str], None]
+"""Called with the finished share (0 to 1) and a sentence."""
+
+
+def usual_workers() -> int:
+    """Half of the processor cores, and at most four, so that the computer stays usable."""
+    return max(1, min(4, (os.cpu_count() or 2) // 2))
+
+
+@dataclass
+class KitSettings:
+    """The few controls of a kit. The defaults need no change."""
+
+    tempo: float | None = None
+    """Project tempo in beats per minute. None takes it from the recordings."""
+    sounds: int = 0
+    """How many sounds the project gets. 0 depends on the number of recordings."""
+    bars: int = 4
+    """Usual length of a loop in bars. Some sounds are longer or shorter."""
+    wild: float = 0.5
+    """0 stays close to the recordings, 1 changes them strongly."""
+    seed: int = 1
+    """Another seed gives another set. The same seed gives the same set."""
+    groups: tuple[str, ...] = tuple(GROUPS)
+    layout: str = "tour"
+    stems: bool = False
+    """Also write every track as a WAV file."""
+    kinds: dict[str, str] = field(default_factory=dict)
+    """Corrections: the kind (:data:`ession.kit.listen.KINDS`) of a file, by its name."""
+    workers: int = 0
+    """Processes that work at once. 0 is automatic."""
+
+    def validate(self) -> None:
+        if self.tempo is not None and not 40 <= self.tempo <= 300:
+            raise ValueError("The project tempo must be between 40 and 300 BPM")
+        if not 0 <= self.sounds <= MOST_SOUNDS:
+            raise ValueError(f"The number of sounds must be from 1 to {MOST_SOUNDS}, or 0 for automatic")
+        if self.bars not in (1, 2, 4, 8, 16):
+            raise ValueError("The length must be 1, 2, 4, 8 or 16 bars")
+        if not 0 <= self.wild <= 1:
+            raise ValueError("wild must be between 0 and 1")
+        if self.seed < 0:
+            raise ValueError("The seed must be 0 or a positive whole number.")
+        if not self.groups or set(self.groups) - set(GROUPS):
+            raise ValueError(f"Choose at least one kind of sound from {tuple(GROUPS)}")
+        if self.layout not in LAYOUTS:
+            raise ValueError(f"The layout must be one of {tuple(LAYOUTS)}")
+        if wrong := set(self.kinds.values()) - set(KINDS):
+            raise ValueError(f"{sorted(wrong)} is not a kind of recording. Use one of {tuple(KINDS)}")
+        if self.workers < 0:
+            raise ValueError("The number of processes must be 0 (automatic) or more")
+
+    def count(self, files: int) -> int:
+        """The number of sounds. Automatic gives 21 for 3 recordings and 52 for 20."""
+        return self.sounds or min(MOST_SOUNDS, max(round(16 + 1.8 * files), files))
+
+
+# ── Work that runs in other processes ───────────────────────────
+
+
+@dataclass
+class _HearJob:
+    name: str
+    path: str
+    folder: str
+    rate: int
+    seed: list[int]
+    kind: str | None = None
+    start: float | None = None
+    timing: str | None = None
+
+
+@dataclass
+class _MakeJob:
+    number: int
+    recipe: Recipe
+    folder: str
+    tempo: float
+    rate: int
+    test: bool = True
+
+
+@dataclass
+class _Made:
+    measured: Measured | None
+    files: dict[str, str]
+    problem: str = ""
+
+
+_benches: dict[tuple, tuple[Bench, dict]] = {}
+
+
+def _hear(job: _HearJob) -> Heard | str:
+    """Prepare and describe one recording. Returns a sentence if that fails."""
+    try:
+        start = listen.choose_start(Path(job.path), job.seed) if job.start is None else job.start
+        timing = job.timing or listen.timing_for(job.kind)
+        material = listen.load(job.name, job.path, start, job.rate, timing)
+        heard = listen.describe(material, job.name, job.path, start, timing, job.kind)
+        with material_file(job.folder, job.name).open("wb") as file:
+            pickle.dump(material, file, protocol=pickle.HIGHEST_PROTOCOL)
+        np.save(Path(job.folder) / f"{job.name}.slow.npy", slow_copy(material.mono, job.rate))
+        return heard
+    except Exception as err:  # one bad file must not stop the others
+        return str(err) or repr(err)
+
+
+def _make(job: _MakeJob) -> _Made:
+    """Make and measure one sound, and keep it in a file. A failure is reported."""
+    key = (job.folder, job.tempo, job.rate)
+    if key not in _benches:
+        _benches.clear()
+        _benches[key] = Bench(job.folder, job.tempo, job.rate), {}
+    bench, slow = _benches[key]
+    recipe = job.recipe
+    try:
+        tracks = SOUNDS[recipe.maker].make(bench, recipe)
+        for name in recipe.sources:
+            if name not in slow:
+                slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
+        found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
+        files = {}
+        if not found.problem:
+            for i, (name, data) in enumerate(tracks.items()):
+                data = (data * found.gains[name]).astype(np.float32)
+                if np.array_equal(data[:, 0], data[:, 1]):
+                    data = data[:, :1]  # one channel takes half the space
+                path = Path(job.folder) / f"sound{job.number}_{i}.wav"
+                sf.write(path, data, job.rate, subtype="FLOAT")
+                files[name] = str(path)
+        return _Made(found, files, found.problem)
+    except Exception as err:
+        return _Made(None, {}, f"it could not be made ({err or type(err).__name__})")
+
+
+@contextmanager
+def _one_thread():
+    """New processes use one processor core each for matrix calculations."""
+    before = {name: os.environ.get(name) for name in THREADS}
+    os.environ.update(dict.fromkeys(THREADS, "1"))
+    try:
+        yield
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+class Crew:
+    """Runs jobs in several processes. If a process dies, new ones go on."""
+
+    def __init__(self, workers: int) -> None:
+        self.workers = workers or usual_workers()
+        self._pool: ProcessPoolExecutor | None = None
+
+    def __enter__(self) -> Crew:
+        return self
+
+    def __exit__(self, *_) -> None:
+        if self._pool:
+            self._pool.shutdown(wait=True, cancel_futures=True)
+
+    def run(self, work: Callable, jobs: list, failed: Callable[[str], object]) -> Iterator[tuple[int, object]]:
+        """Give the number and the result of each job, as soon as it is finished.
+
+        ``failed`` turns a sentence into the result of a job that never came back.
+        """
+        if self.workers == 1:
+            yield from ((i, work(job)) for i, job in enumerate(jobs))
+            return
+        left = dict(enumerate(jobs))
+        for _ in range(2):
+            if not left:
+                return
+            with _one_thread():
+                self._pool = self._pool or ProcessPoolExecutor(self.workers)
+                futures = {self._pool.submit(work, job): i for i, job in left.items()}
+            try:
+                for future in as_completed(futures):
+                    result = future.result()
+                    left.pop(futures[future])
+                    yield futures[future], result
+            except BrokenProcessPool:
+                self._pool.shutdown(wait=False, cancel_futures=True)
+                self._pool = None
+        # Something keeps stopping the processes. Alone, each job can only stop itself.
+        for i, job in left.items():
+            with _one_thread():
+                self._pool = self._pool or ProcessPoolExecutor(1)
+            try:
+                result = self._pool.submit(work, job).result()
+            except BrokenProcessPool:
+                self._pool.shutdown(wait=False)
+                self._pool = None
+                result = failed("the process that worked on it stopped")
+            yield i, result
+
+
+# ── The whole way ───────────────────────────────────────────────
+
+
+@dataclass
+class Kit:
+    """A finished project."""
+
+    project: Path
+    listing: Path
+    stems: Path | None
+    summary: dict
+
+
+def _quiet(share: float, text: str) -> None:
+    pass
+
+
+def common_rate(paths: Iterable[Path]) -> int:
+    """44,100 or 48,000 samples per second: whichever is nearer to more of the files."""
+    rates = Counter(48000 if sf.info(str(p)).samplerate % 48000 == 0 else 44100 for p in paths)
+    return max((44100, 48000), key=lambda r: (rates[r], r == 44100))
+
+
+def _listen(crew: Crew, jobs: list[_HearJob], progress: Progress, end: float) -> tuple[list[Heard], dict[str, str]]:
+    heard, skipped = {}, {}
+    for done, (i, result) in enumerate(crew.run(_hear, jobs, str), 1):
+        if isinstance(result, Heard):
+            heard[jobs[i].name] = result
+        else:
+            skipped[jobs[i].name] = result
+        progress(end * done / len(jobs), f"Listened to {done} of {len(jobs)} recordings")
+    return [heard[job.name] for job in jobs if job.name in heard], skipped
+
+
+def _make_all(crew: Crew, recipes: list[Recipe], first: int, folder: Path, tempo: float, rate: int,
+              progress: Progress, start: float, end: float, test: bool = True) -> list[_Made]:
+    # Sounds of the same recordings are made after each other, to reuse their analysis.
+    order = sorted(range(len(recipes)), key=lambda i: (recipes[i].sources[-1], recipes[i].sources[0], i))
+    jobs = [_MakeJob(first + i, recipes[i], str(folder), tempo, rate, test) for i in order]
+    out: dict[int, _Made] = {}
+    for done, (i, made) in enumerate(crew.run(_make, jobs, lambda why: _Made(None, {}, why)), 1):
+        out[order[i]] = made
+        progress(start + (end - start) * done / len(jobs), f"Made {done} of {len(jobs)} sounds to choose from")
+    return [out[i] for i in range(len(recipes))]
+
+
+def listen_to(places: Iterable[str | Path], settings: KitSettings | None = None,
+              progress: Progress = _quiet) -> tuple[list[Heard], dict[str, str]]:
+    """Only describe the recordings, for example to correct their kinds."""
+    settings = settings or KitSettings()
+    settings.validate()
+    with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as work:
+        with Crew(settings.workers) as crew:
+            return _hear_places(crew, places, settings, Path(work), progress, 1.0)[:2]
+
+
+def _hear_places(crew, places, settings, work, progress, end):
+    paths, skipped = listen.find_files(places)
+    if not paths:
+        reasons = "; ".join(f"{name}: {why}" for name, why in skipped.items())
+        raise ValueError("There is no sound file that can be read." + (f" {reasons}." if reasons else ""))
+    names = listen.unique_names(paths)
+    if unknown := set(settings.kinds) - set(names):
+        raise ValueError(f"There is no recording {sorted(unknown)[0]!r} whose kind could be corrected.")
+    rate = common_rate(paths)
+    jobs = [_HearJob(name, str(path), str(work), rate, [settings.seed, i], settings.kinds.get(name))
+            for i, (name, path) in enumerate(names.items())]
+    heard, failed = _listen(crew, jobs, progress, end)
+    skipped |= failed
+    if not heard:
+        reasons = "; ".join(f"{name}: {why}" for name, why in skipped.items())
+        raise ValueError(f"No recording can be used. {reasons}")
+    for h, label in zip(heard, listen.short_names(h.name for h in heard).values()):
+        h.label = label
+    return heard, skipped, rate
+
+
+def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSettings | None = None,
+             progress: Progress = _quiet, name: str = "kit") -> Kit:
+    """Make a project from folders and files. Nothing in ``out`` is replaced."""
+    s = settings or KitSettings()
+    s.validate()
+    began = time.time()
+    with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
+        work = Path(folder)
+        with Crew(s.workers) as crew:
+            heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
+            tempo, origin = listen.choose_tempo(heard, s.tempo)
+            count = s.count(len(heard))
+            wanted = shares(count, s.groups)
+            needed = [h.name for h in heard]
+            recipes = draw_plan(Planner(heard, s.bars, s.wild, s.seed), wanted, needed)
+            made = _make_all(crew, recipes, 0, work, tempo, rate, progress, 0.2, 0.8)
+            kept, dropped = _choose(recipes, made, wanted, needed)
+            missing = [n for n in needed if not any(n in recipes[i].sources for i in kept)]
+            if len(kept) < count or missing:  # a second, smaller round
+                short = Counter(wanted) - Counter(recipes[i].group for i in kept)
+                more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1), dict(short), missing, 2.0, 4)
+                made += _make_all(crew, more, len(recipes), work, tempo, rate, progress, 0.8, 0.93)
+                recipes += more
+                kept, dropped = _choose(recipes, made, wanted, needed)
+        if not kept:
+            reasons = Counter(dropped.values()).most_common(3)
+            raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
+        progress(0.94, f"Writing {len(kept)} sounds into the project")
+        summary = {
+            "kind": "song kit", "seed": s.seed, "tempo": tempo, "tempo_origin": origin, "rate": rate,
+            "settings": {**asdict(s), "groups": list(s.groups)},
+            "recordings": [{**h.values(), "roles": h.roles(),
+                            "used": sum(h.name in recipes[i].sources for i in kept)} for h in heard],
+            "skipped": skipped,
+            "dropped": [{"reason": why, **recipes[i].as_dict()} for i, why in sorted(dropped.items())],
+        }
+        kit = _write([(recipes[i], made[i]) for i in kept], summary, Path(out), f"{name}_seed{s.seed}", s, heard)
+    kit.summary["seconds"] = round(time.time() - began, 1)
+    kit.listing.write_text(json.dumps(kit.summary, indent=1), encoding="utf-8")
+    progress(1.0, f"Finished in {kit.summary['seconds']:.0f} seconds")
+    return kit
+
+
+def _choose(recipes, made, wanted, needed):
+    empty = np.zeros(1)
+    measured = [m.measured or Measured(m.problem, empty, 0, 0, {}, {}) for m in made]
+    return choose(recipes, measured, wanted, needed)
+
+
+def _free(folder: Path, stem: str) -> str:
+    """A name that no project, list or folder of stems has yet."""
+    name, number = stem, 2
+    while any((folder / f"{name}{end}").exists() for end in (EXTENSION, ".json", "_stems")):
+        name, number = f"{stem}_{number}", number + 1
+    return name
+
+
+def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: str, s: KitSettings,
+           heard: list[Heard]) -> Kit:
+    """Write the project, the list and the stems. Sounds of a group stay together."""
+    out.mkdir(parents=True, exist_ok=True)
+    stem = _free(out, stem)
+    rate = summary["rate"]
+    step = round(15 * rate / summary["tempo"])
+    bar, exact = 16 * step, 15 * rate / step
+    order = list(GROUPS)
+    chosen = sorted(chosen, key=lambda c: (order.index(c[0].group), c[0].maker, c[0].title))
+    credit = {h.name: h.credit.get("comment") or " by ".join(
+        x for x in (h.credit.get("title") or h.name, h.credit.get("artist")) if x) for h in heard}
+    tracks, sounds, at, group, number = [], [], 0, None, 0
+    stems = out / f"{stem}_stems"
+    for position, (recipe, made) in enumerate(chosen, 1):
+        if recipe.group != group:
+            at += group is not None  # an empty bar between two groups
+            group, number = recipe.group, 0
+        number += 1
+        own = []
+        for i, (part, file) in enumerate(made.files.items()):
+            letter = "abcdefgh"[i] if len(made.files) > 1 else ""
+            title = f"{GROUPS[group][0]} {number:02d}{letter} {part or recipe.title}"[:48]
+            start = at * bar / rate if s.layout == "tour" else 0.0
+            tracks.append(Track(title, file, start=start, muted=s.layout == "start"))
+            own.append(title)
+            if s.stems:
+                audio = Audio.read(file)
+                audio.bit_depth = 24
+                audio.metadata = {"title": title, "comment": "Made from: " + "; ".join(
+                    dict.fromkeys(credit[n] for n in recipe.sources))}
+                audio.write(stems / f"{title.replace('/', '-')}.wav")
+        m = made.measured
+        sounds.append({"number": position, "tracks": own, "start_bar": at + 1 if s.layout == "tour" else 1,
+                       "pulse": m.pulse, "low_share": m.low, "peaks": list(m.peaks.values()), **recipe.as_dict()})
+        at += recipe.bars
+    used = [n for n in credit if any(n in recipe.sources for recipe, _ in chosen)]
+    tags = {"title": f"{stem} ({exact:.4f} BPM)", "comment": "Made from: " + "; ".join(credit[n] for n in used)}
+    project = write_project(out / f"{stem}{EXTENSION}", tracks, exact, rate, tags)
+    summary |= {"tempo_exact": exact, "project": project.name, "tracks": len(tracks),
+                "bars_in_total": at, "megabytes": round(project.stat().st_size / 1e6, 1), "sounds": sounds}
+    listing = out / f"{stem}.json"
+    listing.write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    return Kit(project, listing, stems if s.stems else None, summary)
+
+
+def make_again(listing: str | Path, numbers: list[int], out: str | Path | None = None, variations: int = 1,
+               changes: dict[int | str, object] | None = None, stems: bool = False, workers: int = 0,
+               progress: Progress = _quiet) -> Kit:
+    """Make sounds of an earlier kit again, into a new project.
+
+    One variation repeats each sound exactly. More variations add versions
+    with the same settings and other random numbers. ``changes`` sets values
+    in the recipes, with names such as ``own.order.change``.
+    """
+    listing = Path(listing)
+    try:
+        old = json.loads(listing.read_text(encoding="utf-8"))
+        known = {entry["number"]: entry for entry in old["sounds"]}
+        recordings = {r["name"]: r for r in old["recordings"]}
+    except (json.JSONDecodeError, KeyError, TypeError) as err:
+        raise ValueError(f"{listing} is not the list of a song kit.") from err
+    if wrong := [n for n in numbers if n not in known]:
+        raise ValueError(f"The list has no sound {wrong[0]}. It has the numbers 1 to {len(known)}.")
+    if not numbers or not 1 <= variations <= 32:
+        raise ValueError("Choose at least one sound, and 1 to 32 variations")
+    recipes = []
+    names = Recipe.__dataclass_fields__
+    for number in numbers:
+        for turn in range(variations):
+            recipe = Recipe(**{k: json.loads(json.dumps(v)) for k, v in known[number].items() if k in names})
+            recipe.seed += 1000 * turn
+            recipe.title = f"{recipe.title} v{turn + 1}" if variations > 1 else recipe.title
+            for key, value in (changes or {}).items():
+                _change(recipe.values, str(key), value)
+            recipes.append(recipe)
+    used = [n for n in recordings if any(n in r.sources for r in recipes)]
+    settings = KitSettings(stems=stems, workers=workers, seed=old["seed"])
+    with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
+        work = Path(folder)
+        with Crew(workers) as crew:
+            jobs = [_HearJob(n, recordings[n]["path"], folder, old["rate"], [0], recordings[n]["kind"],
+                             recordings[n]["start"], recordings[n]["timing"]) for n in used]
+            heard, skipped = _listen(crew, jobs, progress, 0.3)
+            if skipped:
+                name, why = next(iter(skipped.items()))
+                raise ValueError(f"The recording {name} is needed again but cannot be used: {why}")
+            made = _make_all(crew, recipes, 0, work, old["tempo"], old["rate"], progress, 0.3, 0.9, test=False)
+        good = [(r, m) for r, m in zip(recipes, made) if m.files]
+        if not good:
+            raise ValueError(f"No sound could be made again: {made[0].problem}")
+        summary = {
+            **{k: old[k] for k in ("kind", "seed", "tempo", "tempo_origin", "rate")}, "made_from": listing.name,
+            "recordings": [recordings[n] for n in used], "skipped": {},
+            "dropped": [{"reason": m.problem, **r.as_dict()} for r, m in zip(recipes, made) if not m.files],
+        }
+        kit = _write(good, summary, Path(out or listing.parent), f"{listing.stem}_again", settings, heard)
+    progress(1.0, "Finished")
+    return kit
+
+
+def _change(values: dict, name: str, value: object) -> None:
+    """Set one value of a recipe. ``own.0.order.change`` is a setting of the first recording."""
+    first, _, rest = name.partition(".")
+    target = values.get(first)
+    if isinstance(target, list) and rest:
+        place, _, rest = rest.partition(".")
+        if not place.isdigit() or int(place) >= len(target):
+            raise ValueError(f"Write {first}.0.SETTING or {first}.1.SETTING, because this sound has {len(target)} recordings")
+        target = target[int(place)]
+    if isinstance(target, dict) and rest:
+        target[rest] = value
+    elif first in values and not rest:
+        values[first] = value
+    else:
+        raise ValueError(f"This sound has no setting {name!r}. It has {', '.join(values)}.")
+
+
+def free_space(folder: str | Path) -> int:
+    """Free bytes on the disk that will hold a folder."""
+    place = Path(folder).resolve()
+    while not place.exists():
+        place = place.parent
+    return shutil.disk_usage(place).free
