@@ -369,14 +369,14 @@ def source_inputs() -> SimpleNamespace:
             0, minimum=0, label="Source tempo (BPM)", min_width=100, info="0 uses the measured one."
         )
         tightness = gr.Slider(
-            0, 1, 0.5, step=0.05, label="Tightness of the beats", visible=False, min_width=160,
-            info="0 takes every beat where it was played, 1 lets the speed change only smoothly.",
+            0, 1, 0.5, step=0.05, label="Tightness of the beats", min_width=160,
+            info="Only for loose timing. 0 takes every beat where it was played, 1 lets the speed change only smoothly.",
         )
     with gr.Accordion("Use only a part", open=False), gr.Row():
         start = gr.Number(0, minimum=0, label="From (seconds)", min_width=100)
         end = gr.Number(0, minimum=0, label="To (seconds)", min_width=100, info="0 is the end.")
     timing.input(
-        lambda how: (gr.update(visible=how != "none"), gr.update(visible=how == "loose")),
+        lambda how: (gr.update(visible=how != "none"), gr.update(visible=how in ("auto", "loose"))),
         timing, [tempo, tightness], show_progress="hidden",
     )
     return SimpleNamespace(upload=upload, typed=typed, button=open_button, part=[timing, tempo, tightness, start, end])
@@ -423,7 +423,8 @@ def connect_source(
     )
     gr.on(
         [
-            part[0].input, part[2].release,
+            # Not "release": the arrow keys and the number field do not send it.
+            part[0].input, part[2].change,
             *(e for field in (part[1], *part[3:]) for e in (field.submit, field.blur)),
         ],
         steps.change_part, [source_state, opened_state, *part, *values], cut_shown,
@@ -482,8 +483,8 @@ def check_open(opened, part: tuple, settings: SliceSettings, name: str = "") -> 
         raise ValueError(f"Open a sound file{f' for {name}' if name else ''} first, and wait until it is shown.")
     if opened.part != part:
         raise ValueError(
-            f"The source tempo, From or To{of} on the page is not in use. Correct the "
-            "field, press Enter in it, and wait until the waveform shows the part."
+            f"The timing, source tempo, tightness, From or To{of} on the page is not in use. "
+            "Correct the field, press Enter in it, and wait until the waveform shows the part."
         )
     if not session.same_cut(opened.pieces, opened.material, settings):
         raise ValueError(

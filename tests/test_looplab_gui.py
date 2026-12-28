@@ -376,3 +376,12 @@ def test_every_interaction_setting_has_a_control(two):
 def test_each_tab_has_its_own_favourites(two):
     saves = [f for f in two[0].fns.values() if f.name == "save"]
     assert len(saves) == 2 and saves[0].inputs[0]._id != saves[1].inputs[0]._id
+
+
+def test_tightness_is_shown_and_used_however_it_is_changed(two):
+    """Automatic timing can be loose, and arrow keys send no "release" event."""
+    page = two[0]
+    sliders = [b for b in page.blocks.values() if getattr(b, "label", "") == "Tightness of the beats"]
+    assert len(sliders) == 3 and all(s.visible for s in sliders)
+    targets = {t for f in page.fns.values() if f.name == "change_part" for t in f.targets}
+    assert all((s._id, "change") in targets for s in sliders)

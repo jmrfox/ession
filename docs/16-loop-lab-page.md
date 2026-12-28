@@ -22,7 +22,7 @@ Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open th
 
 - **Timing** says whether the recording has a tempo of its own: *steady* (one exact tempo), *loose* (a human player, whose beats may drift) or *no tempo* (a drone or a field recording). *Automatic* uses the suggestion that the page shows below. It says how regular the hits are and how regular they must be to rule out chance. It is only a suggestion, so choose what you hear.
 - **Source tempo** is the tempo of this recording. At 0 it comes from the file name or is measured. A measured tempo can be half or twice the right one, so type the right number if you know it.
-- **Tightness** appears for loose timing. At 0 every beat is taken where it was played, and at 1 the speed changes only smoothly.
+- **Tightness** only matters for loose timing, also if *Automatic* has suggested it. At 0 every beat is taken where it was played, and at 1 the speed changes only smoothly.
 - **From** and **To** select a part of the recording in seconds. This is useful for long recordings.
 
 These fields take effect when you press Enter or leave the field. If a value cannot be used, the page says so, and no loops are made until you correct it.
