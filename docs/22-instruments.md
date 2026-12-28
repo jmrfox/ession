@@ -50,6 +50,10 @@ The notes of one instrument fit each other, but they are not tuned to a key that
 
 The usual values are bright and rough, because a listener called the first instruments "too dull" and "not harsh enough".
 
+## In a song kit
+
+A [song kit](21-song-kits.md) contains a few of these sounds, in the group **Instrument**: about 5 or 6 of 40 to 60. The program measures which recordings are suitable and spreads its choice over them. If you marked structural recordings, one of them leads in about 70 percent of these sounds, with its hits in their order. A recording with too few clear hits leads no drums and no bass line. It can still strike an instrument or move its chords.
+
 ## Example
 
 ```python

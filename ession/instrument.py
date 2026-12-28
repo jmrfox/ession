@@ -707,7 +707,8 @@ class Instrument:
             rest = rest[: quiet[0] * block]
         loop = as_loop(Audio(rest, rate, 32), length / self.rate, self.rate, fade=0.1)
         spectrum = fft.rfft(evened(loop, 0.8).data.T, axis=1)
-        size = np.sqrt(uniform_filter1d(_power(spectrum), max(1, round(8 * length / self.rate))))
+        # The running average can fall a little below 0 by rounding.
+        size = np.sqrt(uniform_filter1d(_power(spectrum), max(1, round(8 * length / self.rate))).clip(0))
         return Audio(fft.irfft(spectrum / (size + 0.001 * size.max()), length, axis=1).T, self.rate, 32)
 
     def chords(self, length: int, tone: Tone | None = None, seed: int = 0, changes: int = 4,

@@ -2,6 +2,8 @@
 
 import re
 import shutil
+import subprocess
+import sys
 
 import pytest
 
@@ -83,3 +85,33 @@ def test_workers_do_not_write_into_the_store(tmp_path, monkeypatch):
     monkeypatch.delenv("NUMBA_CACHE_DIR", raising=False)
     with Crew(2) as crew:
         assert dict(crew.run(_store_something, [str(tmp_path)], str)) == {0: (4, 0)}
+
+
+INSTRUMENTS = """
+from numba.core.caching import IndexDataCacheFile
+
+def save(self, key, data):
+    raise SystemExit(f"{self._index_name} is not in use_all for {key[0]}")
+
+IndexDataCacheFile.save = save
+import numpy as np
+from ession import Audio
+from ession.instrument import Instrument, Rhythm, judge
+
+rate = 22050
+t = np.arange(2 * rate) / rate
+bell = Audio(sum(np.sin(2 * np.pi * f * t) for f in (310, 823, 1890)) * np.exp(-3 * t) / 4, rate)
+beat = np.random.default_rng(0).normal(0, 0.2, 4 * rate) * np.exp(-(np.arange(4 * rate) % (rate // 2)) / 300)
+beat = Audio(np.stack([beat, beat], axis=1), rate)
+for low in (rate, 8000):  # a low sample rate is converted first
+    judge(Audio(bell.data, low))
+    rhythm = Rhythm.from_loop(Audio(beat.data, low))
+instrument, rhythm = Instrument.from_recording(bell, rate), Rhythm.from_loop(beat)
+instrument.drums(rhythm), instrument.bass(rhythm), instrument.chords(len(beat)), instrument.driven(beat)
+"""
+
+
+def test_the_store_holds_what_the_instruments_need():
+    """Otherwise every worker of a kit would translate it again, in every run."""
+    done = subprocess.run([sys.executable, "-c", INSTRUMENTS], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

@@ -6,7 +6,7 @@ Previous: [Imprinting](20-imprinting.md) · [Index](README.md) · Next: [Instrum
 
 A **song kit** is one Audacity project with many different sounds, made from a folder of your own recordings. You choose the folder and press one button. Then you open the project, and build a song from what you like. You do not have to tune anything, because ession makes more sounds than it needs, drops the bad ones and keeps a varied set.
 
-All sounds have one tempo and one sample rate. Every track starts at time 0 and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Nothing is added that does not come from your recordings.
+All sounds have one tempo and one sample rate. Every track starts at time 0 and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Every sound is made from your recordings. In one group, **Instrument**, the tones are calculated from tones that were measured in a recording (see below). You can leave this group out.
 
 ## Making one
 
@@ -67,10 +67,23 @@ If no tempo is typed, the project takes it from the structural recordings. If th
 | Texture | `textures` | A sustained sound whose loudness follows a rhythm. In some, the rhythm grows and disappears again. |
 | Hit | `hits` | A single sound at the start of a bar. |
 | Change | `changes` | Fills, sounds that rise to a bar line, loops that break up bar by bar and return to order, and loops that turn into another sound and back. |
+| Instrument | `instruments` | A recording that rings, such as a bell or a spring, is played as drums, as a bass line, in chords, or is struck by another recording ([page 22](22-instruments.md)). |
 
 **Every sound starts at time 0 on its own track, and all tracks are muted**, because all of them at once would be far too loud. Release the mute button of the tracks that you want to hear, or press the solo button to hear one alone. The tracks are sorted by group and numbered within it. The credits of your recordings are in the metadata of the project.
 
 Every track is set to a similar loudness, and no sample is higher than 2 decibels below the largest possible value. **Limitation:** several tracks at once can still be too loud together, so lower them in Audacity. The two tracks of a pair are set separately, so their balance is yours to choose.
+
+## What is recorded and what is calculated
+
+In all groups except **Instrument**, you hear recorded sound that was cut, moved, repeated and changed by effects.
+
+In an **Instrument** track, ession first measures at which frequencies a recording rings. It then calculates new tones at these frequencies, and can move them to other notes. What strikes the tones is recorded: a hit of the recording itself or the sound of another recording. The notes of bass lines and chords are chosen by the program. If no other recording leads, the rhythm comes from a pattern generator. The name of the group stands at the start of each track name, for example *Instrument 02 springs, bass line*, so you can always tell these sounds from the others.
+
+Only a recording that rings clearly is used, and this is measured. If there is none, the group is left out and the program says so. To make a project without calculated tones, remove the tick at **Instrument** on the page under **Which kinds of sounds**, or name only the other groups:
+
+```sh
+uv run scripts/song_kit.py my_sounds --groups drums,percussion,bass,imprints,pairs,textures,hits,changes
+```
 
 ## Making a sound again, or varying it
 

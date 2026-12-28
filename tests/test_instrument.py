@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from ession import Audio
+from ession import instrument as made
 from ession.instrument import (
     DEFAULTS, HIGH, LOW, USES, Instrument, Rhythm, Tone, judge, saturated,
 )
@@ -184,6 +185,13 @@ def test_every_way_gives_a_repeatable_loop_with_a_sound_level(way, instrument, p
     assert np.isfinite(out.data).all()
     assert 0.05 < np.abs(out.data).max() <= 0.871
     assert np.array_equal(out.data, WAYS[way](instrument, pattern, seed=4).data)
+
+
+def test_rounding_below_zero_does_not_damage_chords(instrument, monkeypatch):
+    """A running average of energies can end a little below 0. This happened with a real recording."""
+    average = made.uniform_filter1d
+    monkeypatch.setattr(made, "uniform_filter1d", lambda x, n: average(x, n) - 1.001 * average(x, n).min())
+    assert np.isfinite(instrument.chords(2 * BAR).data).all()
 
 
 @pytest.mark.parametrize("way", ["chords", "driven"])

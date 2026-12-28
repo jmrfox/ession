@@ -209,7 +209,8 @@ uv run scripts/song_kit.py my_sounds
 This listens to every sound file in the folder `my_sounds`, makes a varied set
 of new sounds from them, and writes one project for Audacity (a free program
 for mixing sound) into `audio/kits/my_sounds/`. The project holds drum loops,
-percussion, bass lines, textures, single hits and transitions, each on a muted
+percussion, bass lines, textures, single hits, transitions and recordings played
+as instruments, each on a muted
 track of its own. All of them have one tempo and last whole bars, so you can
 move and layer them at once. No setting is needed.
 `--structure breakbeat` keeps the rhythm of the file with this word in its name
