@@ -16,7 +16,7 @@ ession does not start or control Audacity. It only writes the file, whose name e
 | 4 | Audacity says that it is an Audacity 3 project. Press **Save as new project**, and then **Continue**. Audacity makes a converted copy whose name ends in `.aup4`, opens it, and leaves the `.aup3` file as it is. |
 | before 3.7 | According to Audacity's source code, these versions refuse the file, because it is marked as made for a newer version. I did not try it. |
 
-I checked one project with three tracks (two stereo, one mono) in versions 4.0.2 and 3.7.9 on Windows. Both opened it without an error. I also compared the file that version 4.0.2 saved with the original: the names, volumes, left-right positions, start times, tempo, sample rate and credits were the same, and so was every sample. **Limitation:** for version 3.7.9 I checked only what the window shows, and not a file that it saved. I did not check macOS or Linux.
+I checked one project with three tracks (two stereo, one mono) in versions 4.0.2 and 3.7.9 on Windows. Both opened it without an error. I also compared the file that version 4.0.2 saved with the original: the names, volumes, left-right positions, start times, tempo, sample rate and credits were the same, and so was every sample. **Limitation:** for version 3.7.9 I checked only what the window shows, and not a file that it saved. I did not check macOS or Linux. A project that the command below wrote, with four variations and twelve tracks, also opened in version 4.0.2. The names, order in time and muted mixes were right for the seven tracks that were visible in the window. I did not save that project in Audacity.
 
 ession writes the older format because both versions can open it.
 
@@ -94,7 +94,7 @@ Audacity draws the waveform from these numbers, without reading every sample.
 
 **The description.** One entry describes the project: its tempo, sample rate, credits and tracks, and which blocks belong to which track. It is stored in a compact form that only Audacity uses. I learned it from Audacity's published source code for versions 3.7.9 and 4.0.2 and wrote separate code for it.
 
-The file is first written under a temporary name and gets its real name only when it is complete. ession also refuses to replace a project if there are unsaved changes beside it (a file whose name ends in `.aup3-wal`), because the project is then probably open in Audacity.
+The file is first written under a temporary name and gets its real name only when it is complete. ession also refuses to replace a project if there are unsaved changes beside it (a file whose name ends in `.aup3-wal`), because the project is then probably open in Audacity. On Windows, a project that another program holds open cannot be replaced either. The old project then stays as it was, and ession tells you to close it first.
 
 **Limitation:** the format belongs to Audacity and can change. A later version might not open these files in the same way.
 

@@ -320,7 +320,13 @@ def write_project(
             except sqlite3.Error as err:  # for example a full disk
                 raise OSError(f"{path} could not be written: {err}") from err
         if overwrite:
-            part.replace(path)
+            try:
+                part.replace(path)
+            except OSError as err:
+                raise OSError(
+                    f"{path} could not be replaced, and is unchanged. It may be open in Audacity or "
+                    f"another program. Close it there first. ({err.strerror})"
+                ) from err
         else:
             # A hard link fails if the name was taken in the meantime.
             try:

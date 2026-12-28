@@ -103,6 +103,14 @@ def test_an_existing_project_is_only_replaced_when_told(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["p.aup3"]
 
 
+def test_a_project_that_cannot_be_replaced_is_explained(tmp_path):
+    path = tmp_path / "p.aup3"
+    path.mkdir()  # like a file that another program holds open, it cannot be replaced
+    with pytest.raises(OSError, match="could not be replaced.*open in Audacity"):
+        write_project(path, [Track("a", noise(10))], overwrite=True)
+    assert [p.name for p in tmp_path.iterdir()] == ["p.aup3"]
+
+
 def test_a_database_problem_is_reported_as_a_file_problem(tmp_path, monkeypatch):
     def full(*_):
         raise sqlite3.OperationalError("database or disk is full")
@@ -210,6 +218,16 @@ def test_command_puts_several_variations_one_after_another(together, tmp_path, c
     assert cli.main(["--audacity", str(tmp_path)]) == 2
     assert "loops.json" in caplog.text
     assert not list(folder.glob("*.aup3"))
+
+
+@pytest.mark.parametrize("text, words", [
+    ("{oops", "damaged"), ("{}", "expected contents"), ("[]", "expected contents"),
+    ('{"variations": [{"variation": 1, "style": "x"}]}', "expected contents"),
+])
+def test_command_explains_an_unsuitable_list_of_loops(tmp_path, caplog, text, words):
+    (tmp_path / "loops.json").write_text(text, encoding="utf-8")
+    assert cli.main(["--audacity", str(tmp_path)]) == 2
+    assert words in caplog.text and "loops.json" in caplog.text
 
 
 def test_loops_from_one_recording(recordings, tmp_path):
