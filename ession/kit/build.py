@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import signal
 import tempfile
 import time
 from collections import Counter
@@ -203,6 +204,11 @@ def _one_thread():
                 os.environ[name] = value
 
 
+def _leave_stopping() -> None:
+    """Ctrl+C reaches every process. Only the first one answers it, and then ends the others."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 class Crew:
     """Runs jobs in several processes. If a process dies, new ones go on."""
 
@@ -230,7 +236,7 @@ class Crew:
             if not left:
                 return
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(self.workers)
+                self._pool = self._pool or ProcessPoolExecutor(self.workers, initializer=_leave_stopping)
                 futures = {self._pool.submit(work, job): i for i, job in left.items()}
             try:
                 for future in as_completed(futures):
@@ -243,7 +249,7 @@ class Crew:
         # Something keeps stopping the processes. Alone, each job can only stop itself.
         for i, job in left.items():
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(1)
+                self._pool = self._pool or ProcessPoolExecutor(1, initializer=_leave_stopping)
             try:
                 result = self._pool.submit(work, job).result()
             except BrokenProcessPool:

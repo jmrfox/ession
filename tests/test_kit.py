@@ -473,6 +473,14 @@ def test_command(sounds, tmp_path, caplog):
     assert main([str(tmp_path / "nothing")]) == 2
 
 
+def test_stopping_the_command_gives_a_clear_message(sounds, tmp_path, caplog, monkeypatch):
+    def stop(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(build, "_make_all", stop)
+    assert main([str(sounds), "--out", str(tmp_path / "x"), "--workers", "1"]) == 130
+    assert "Stopped" in caplog.text and not (tmp_path / "x").exists()
+
+
 # ── The page ────────────────────────────────────────────────────
 
 

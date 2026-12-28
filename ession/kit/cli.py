@@ -144,6 +144,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, sf.LibsndfileError) as err:
         log.error("%s", err)
         return 2
+    except KeyboardInterrupt:
+        log.error("\nStopped before the project was finished. Earlier projects are unchanged.")
+        return 130
     for line in report(kit.summary):
         log.info("%s", line)
     log.info("Audacity project: %s", kit.project.resolve())
