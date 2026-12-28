@@ -28,7 +28,7 @@ from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import listen
 from ession.kit.bench import Bench, material_file
-from ession.kit.choose import Measured, audible, choose, measure, slow_copy
+from ession.kit.choose import BASS_LOW, Measured, audible, choose, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
@@ -172,6 +172,8 @@ def _attempt(job: _MakeJob) -> _Made:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
         tracks = {name: audible(data, job.rate) for name, data in tracks.items()}
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
+        if job.test and recipe.group == "bass" and not found.problem and found.low < BASS_LOW:
+            found.problem = "it is not low enough for a bass"
         files = {}
         if not found.problem:
             for i, (name, data) in enumerate(tracks.items()):
@@ -362,6 +364,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
         if not kept:
             reasons = Counter(dropped.values()).most_common(3)
             raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
+        remarks += _empty(wanted, [recipes[i].group for i in kept])
         progress(0.94, f"Writing {len(kept)} sounds into the project")
         summary = {
             "kind": "song kit", "seed": s.seed, "tempo": tempo, "tempo_origin": origin, "rate": rate,
@@ -394,6 +397,12 @@ def _remarks(heard: list[Heard], impossible: list[str]) -> list[str]:
             out.append("These files have the clearest steady rhythm. You can mark them as structural, so that "
                        f"their hits keep their order: {', '.join(h.name for h in clear)}.")
     return out
+
+
+def _empty(wanted: dict[str, int], groups: list[str]) -> list[str]:
+    """A sentence about the groups of which no sound passed the tests."""
+    empty = [GROUPS[g][0] for g, count in wanted.items() if count and g not in groups]
+    return [f"No sound of these groups passed the tests, so they are empty: {', '.join(empty)}."] if empty else []
 
 
 def _choose(recipes, made, wanted, needed, structure):

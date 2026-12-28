@@ -86,7 +86,7 @@ uv run scripts/song_kit.py --again audio/kits/my_sounds/my_sounds_seed1.json --s
 
 **Planning.** About 1.7 times as many sounds as needed are planned. Recordings are drawn at random, but one that fits a role better, or was used less often, is likelier.
 
-**Dropping.** What is too low to be heard is removed from every finished track, because lowering the pitch can create it. A sound is dropped if it is silent, damaged or close to plain noise, if most of its energy is still below 40 hertz, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
+**Dropping.** What is too low to be heard is removed from every finished track, because lowering the pitch can create it. A sound is dropped if it is silent, damaged or close to plain noise, if most of its energy is still below 40 hertz, if it is planned as a bass and less than half of its energy is below 200 hertz, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
 
 **Choosing.** Each sound is described by its balance of low and high frequencies and by its pattern of loudness over the bar. The set grows one by one, always with the sound that differs most from those already in it. A clear pulse and few pauses count in favour, and so does a recording that has not been used yet. Every usable recording gets at least one sound, unless none of its sounds passes the tests or there are fewer places than files. The program says so if that happens.
 

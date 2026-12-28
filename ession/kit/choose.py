@@ -41,6 +41,9 @@ SAME_AS_SOURCE = 0.92
 TWIN = 0.10
 """Sounds that are closer than this are nearly equal."""
 
+BASS_LOW = 0.5
+"""The share of its energy that a bass must have below 200 hertz."""
+
 SLOW_RATE = 6000
 """Sample rate at which stems are compared with the recordings."""
 
