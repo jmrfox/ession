@@ -363,19 +363,41 @@ Audacity 4 first makes a converted copy. Older versions cannot open it.
 ## Running the tests
 
 The automated tests live in `tests/` and use
-[pytest](https://docs.pytest.org). Run them all with:
+[pytest](https://docs.pytest.org). While you work, run only the tests for the
+part that you change, for example:
 
 ```sh
-uv run pytest
+uv run pytest tests/test_kit.py
+uv run pytest tests/test_kit.py -k structural
 ```
 
-To finish sooner, give the test files to several terminals, for example
-`uv run pytest tests/test_kit.py` in one and
-`uv run pytest --ignore=tests/test_kit.py` in another. You may start them at
-the same moment, also directly after an installation. The first run then
-translates some functions of the package librosa into machine code and stores
-it, which takes about a minute, and the other runs wait for it. Without this
-order, runs that write at the same time can damage the stored files.
+`-k` chooses the tests with this word in their names. This command runs the
+whole set in eight processes side by side:
+
+```sh
+uv run pytest -n 8 --dist worksteal
+```
+
+`-n` is the number of processes. Use at most as many as the computer has
+processor cores. With `--dist worksteal`, a process that has finished its share
+takes over tests from the others. The first run after an installation takes
+about a minute longer, because some functions of the package librosa are
+translated into machine code and stored. Runs that start at the same moment
+wait for this.
+
+Rules for the tests:
+
+- During work, run only the tests for the part that is being changed.
+- The full set runs once for each version. The orchestrator (the person or
+  agent who coordinates the work) runs it before merging, and not the agent
+  who builds the change.
+- Add a test only for behaviour that a user would notice, or for a fault that
+  really happened.
+- Do not try every combination of several settings. Choose a few in which every
+  single value occurs.
+- Making a song kit is slow. Use one of the small kits that the tests in
+  `tests/test_kit.py` share, if possible. The helper `shared` in
+  `tests/conftest.py` makes something once for all processes of a run.
 
 Add `-v` to see each test's name. The tests check numbers, such as the pitch
 of a generated tone, the length of a rendered melody or the known first rows

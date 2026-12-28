@@ -5,6 +5,7 @@ levels and repeats, and not whether a sound is good.
 """
 
 import json
+import shutil
 from collections import Counter
 
 import numpy as np
@@ -64,9 +65,7 @@ def save(folder, name, data, rate=RATE, **tags):
     return audio.write(folder / name)
 
 
-@pytest.fixture(scope="module")
-def sounds(tmp_path_factory):
-    folder = tmp_path_factory.mktemp("sounds")
+def _sounds(folder):
     save(folder, "beat one.wav", drums(), artist="someone", comment="beat by someone, CC-BY")
     save(folder, "low tone.flac", np.stack([tone(), tone(hz=220.5)], axis=1))
     save(folder, "machine.wav", hiss())
@@ -77,22 +76,31 @@ def sounds(tmp_path_factory):
     return folder
 
 
-COUNT = 10
-SETTINGS = dict(sounds=COUNT, bars=1, workers=1)
+# The projects and the analysed recordings are slow to make. So there are few of them, they are
+# small, and all test processes share them. The groups that are missing here are in other kits below.
+COUNT = 5
+SETTINGS = dict(sounds=COUNT, bars=1, workers=1, groups=("drums", "pairs", "hits", "instruments"))
 
 
 @pytest.fixture(scope="module")
-def kit(sounds, tmp_path_factory):
-    told = []
-    made = make_kit([sounds], tmp_path_factory.mktemp("out"), KitSettings(**SETTINGS, stems=True),
-                    lambda share, text: told.append((share, text)), "my kit")
-    made.told = told
-    return made
+def sounds(shared):
+    return shared("sounds", _sounds)
 
 
 @pytest.fixture(scope="module")
-def heard(sounds):
-    return build.listen_to([sounds], KitSettings(workers=1))[0]
+def kit(sounds, shared):
+    def make(folder):
+        told = []
+        made = make_kit([sounds], folder, KitSettings(**SETTINGS, stems=True),
+                        lambda share, text: told.append((share, text)), "my kit")
+        made.told = told
+        return made
+    return shared("kit", make)
+
+
+@pytest.fixture(scope="module")
+def heard(sounds, shared):
+    return shared("heard", lambda _: build.listen_to([sounds], KitSettings(workers=1))[0])
 
 
 # ── Listening ───────────────────────────────────────────────────
@@ -118,7 +126,7 @@ def test_the_name_decides_nothing_but_the_tempo(tmp_path):
 
 def test_a_kind_can_be_corrected(sounds):
     kinds = {"machine.wav": "changing", "beat one.wav": "texture"}
-    heard, _ = build.listen_to([sounds], KitSettings(workers=1, kinds=kinds))
+    heard, _ = build.listen_to([sounds / name for name in kinds], KitSettings(workers=1, kinds=kinds))
     found = {h.name: h for h in heard}
     assert found["machine.wav"].kind == "changing" and found["machine.wav"].corrected
     assert found["beat one.wav"].tempo is None  # a texture has no tempo
@@ -224,9 +232,11 @@ def test_the_same_seed_gives_the_same_set_and_another_seed_another(kit, sounds, 
     same = make_kit([sounds], tmp_path, KitSettings(**SETTINGS), name="a")
     assert [s["tracks"] for s in same.summary["sounds"]] == [s["tracks"] for s in kit.summary["sounds"]]
     assert all(np.array_equal(a, b) for a, b in zip(content(same), content(kit), strict=True))
-    other = make_kit([sounds], tmp_path, KitSettings(sounds=3, bars=1, workers=1, seed=2), name="a")
-    seeds = {(s["maker"], s["seed"]) for s in kit.summary["sounds"]}
-    assert not seeds & {(s["maker"], s["seed"]) for s in other.summary["sounds"]}
+    # Two small kits that differ only in their seed.
+    small = dict(sounds=2, bars=1, workers=1, groups=("hits",))
+    one, two = (make_kit([sounds / "knock.wav"], tmp_path, KitSettings(**small, seed=n)).summary for n in (1, 2))
+    seeds = [{s["seed"] for s in made["sounds"] + made["dropped"]} for made in (one, two)]
+    assert seeds[0] and seeds[1] and not seeds[0] & seeds[1]
 
 
 def test_a_sound_can_be_made_again_or_varied(kit, tmp_path):
@@ -247,16 +257,20 @@ def test_one_failing_sound_does_not_stop_the_rest(sounds, tmp_path, monkeypatch)
     def fail(bench, recipe):
         raise RuntimeError("broken on purpose")
     monkeypatch.setitem(SOUNDS, "bass", SOUNDS["bass"]._replace(make=fail))
-    made = make_kit([sounds], tmp_path, KitSettings(sounds=5, bars=1, workers=1, groups=("bass", "hits")))
+    files = [sounds / "beat one.wav", sounds / "low tone.flac"]
+    made = make_kit(files, tmp_path, KitSettings(sounds=2, bars=1, workers=1, groups=("bass", "changes")))
     assert any("broken on purpose" in d["reason"] for d in made.summary["dropped"])
     assert made.summary["sounds"] and all(s["maker"] != "bass" for s in made.summary["sounds"])
 
 
-def test_several_processes_and_a_process_that_dies():
+def test_several_processes_and_a_process_that_dies(monkeypatch):
+    repaired = []  # the repair itself is tested in test_compiled.py
+    monkeypatch.setattr(build.compiled, "repair", lambda: repaired.append(1))
     crew = build.Crew(2)
     with crew:
         out = dict(crew.run(_work, [3, -1, 4], lambda why: why))
     assert out[0] == 9 and out[2] == 16 and "stopped" in out[1]
+    assert repaired == [1]
 
 
 def _work(number):
@@ -288,11 +302,12 @@ def test_wrong_settings_are_explained(wrong):
 
 
 @pytest.fixture(scope="module")
-def workshop(sounds, heard, tmp_path_factory):
-    folder = tmp_path_factory.mktemp("work")
-    for h in heard:
-        assert not isinstance(build._hear(build._HearJob(h.name, h.path, str(folder), RATE, [0])), str)
-    return Bench(folder, 120, RATE)
+def workshop(sounds, heard, shared):
+    def prepare(folder):
+        for h in heard:
+            assert not isinstance(build._hear(build._HearJob(h.name, h.path, str(folder), RATE, [0])), str)
+        return folder
+    return Bench(shared("workshop", prepare), 120, RATE)
 
 
 def test_every_kind_of_sound_has_a_place_in_the_mix():
@@ -470,7 +485,12 @@ def test_groups_get_their_share_and_missing_recordings_a_place(heard):
 
 def test_command(sounds, tmp_path, caplog):
     caplog.set_level("INFO")
-    code = main([str(sounds), "--out", str(tmp_path), "--name", "x", "--sounds", "3", "--bars", "1",
+    folder = tmp_path / "in"
+    folder.mkdir()
+    for name in ("knock.wav", "low tone.flac", "song.m4a"):
+        shutil.copy2(sounds / name, folder)
+    sounds = folder
+    code = main([str(sounds), "--out", str(tmp_path), "--name", "x", "--sounds", "2", "--bars", "1",
                  "--groups", "drums,hits", "--workers", "1"])
     assert code == 0 and (tmp_path / "x_seed1.aup3").is_file()
     assert "song.m4a" in caplog.text
@@ -503,11 +523,23 @@ def test_stopping_the_command_gives_a_clear_message(sounds, tmp_path, caplog, mo
 # ── The page ────────────────────────────────────────────────────
 
 
+def test_the_page_lists_the_files_to_mark(marked, tmp_path):
+    from ession.kit import gui
+    assert "beat one.wav" in gui.names_of(str(marked), None)
+    assert gui.names_of("", None) == gui.names_of(str(marked / "nothing"), None) == []
+    settings = KitSettings(sounds=1, bars=1, workers=1, groups=("drums",), structure=("beat one.wav",))
+    (tmp_path / "kit" / "recordings").mkdir(parents=True)
+    (tmp_path / "kit" / "recordings" / "beat one.wav").write_bytes(b"another file with this name")
+    gui.run("", [str(marked / "beat one.wav")], "", settings, lambda *_: None, tmp_path)
+    (listing,) = (tmp_path / "kit").glob("*.json")
+    assert json.loads(listing.read_text(encoding="utf-8"))["structure"] == ["beat one (2).wav"]
+
+
 def test_the_page_keeps_dropped_files_beside_the_project(sounds, tmp_path):
     from ession.kit import gui
 
     dropped = [str(sounds / "knock.wav"), str(sounds / "beat one.wav")]
-    settings = KitSettings(sounds=2, bars=1, workers=1, groups=("hits",))
+    settings = KitSettings(sounds=1, bars=1, workers=1, groups=("hits",))
     for _ in range(2):
         text, rows = gui.run("", dropped, "", settings, lambda *_: None, tmp_path)
     assert "kit_seed1_2.aup3" in text and rows
@@ -554,10 +586,7 @@ def found_hits(sound, tones=None):
     return out
 
 
-@pytest.fixture(scope="module")
-def marked(tmp_path_factory):
-    """Two steady loops, a recording without a steady rhythm, and two others."""
-    folder = tmp_path_factory.mktemp("marked")
+def _marked(folder):
     save(folder, "uneven 120 bpm.wav", uneven())
     save(folder, "beat one.wav", drums())
     loose = np.zeros(6 * RATE)
@@ -569,24 +598,47 @@ def marked(tmp_path_factory):
     return folder
 
 
-def in_order(folder, names, work, tempo=126.0):
-    """A bench with prepared recordings, of which ``names`` are structural."""
+@pytest.fixture(scope="module")
+def marked(shared):
+    """Two steady loops, a recording without a steady rhythm, and two others."""
+    return shared("marked", _marked)
+
+
+def prepared(folder, work, structural):
+    """Analyse all recordings of a folder. ``work`` gets the files that a bench needs."""
     heard = []
     for path in sorted(folder.iterdir()):
-        job = build._HearJob(path.name, str(path), str(work), RATE, [0], structure=path.name in names)
-        heard.append(build._hear(job))
+        heard.append(build._hear(build._HearJob(path.name, str(path), str(work), RATE, [0], structure=structural)))
         assert not isinstance(heard[-1], str)
     for h, label in zip(heard, hearing.short_names(h.name for h in heard).values()):
         h.label = label
-    return heard, Bench(work, tempo, RATE)
+    return heard
 
 
-@pytest.mark.parametrize("tempo", [100.0, 120.0, 150.0])
-@pytest.mark.parametrize("tape", [False, True])
-@pytest.mark.parametrize("slow", [1, 2])
-def test_all_hits_keep_their_order_and_their_proportions(marked, tmp_path, tempo, tape, slow):
+@pytest.fixture(scope="module")
+def in_order(marked, shared):
+    """Gives a bench with the prepared recordings, of which ``names`` are structural."""
+    def prepare(folder):
+        for part in ("plain", "structural"):
+            (folder / part).mkdir()
+        return folder, {part: prepared(marked, folder / part, part == "structural") for part in ("plain", "structural")}
+
+    def bench(names, work, tempo=126.0):
+        folder, both = shared("in-order", prepare)  # a new copy, which a test may change
+        heard = [b if b.name in names else a for a, b in zip(both["plain"], both["structural"], strict=True)]
+        for h in heard:
+            for file in (folder / ("structural" if h.structure else "plain")).glob(f"{h.name}.*"):
+                shutil.copy2(file, work)
+        return heard, Bench(work, tempo, RATE)
+    return bench
+
+
+@pytest.mark.parametrize("tempo, tape, slow", [
+    (100.0, False, 1), (120.0, True, 1), (150.0, False, 2), (100.0, True, 2), (150.0, True, 1),
+])
+def test_all_hits_keep_their_order_and_their_proportions(in_order, tmp_path, tempo, tape, slow):
     name = "uneven 120 bpm.wav"
-    _, bench = in_order(marked, [name], tmp_path, tempo)
+    _, bench = in_order([name], tmp_path, tempo)
     values = unchanged(0.4, tape)
     bars = 2 * slow
     sound = np.pad(bench.track(name, values, bars, 1, slow).mean(axis=1), (441, 0))
@@ -612,7 +664,8 @@ def test_a_short_recording_repeats_whole_and_a_long_one_gives_a_passage(tmp_path
     save(folder, "short 120 bpm.wav", uneven()[: int(3.3 * RATE)])
     long = np.concatenate([uneven(places=[0, 4, 8, 12, 16, 20, 24, 28][:n]) for n in (8, 7, 6, 5, 4, 3, 8, 7)])
     save(folder, "long 120 bpm.wav", long)
-    heard, bench = in_order(folder, ["short 120 bpm.wav", "long 120 bpm.wav"], tmp_path, 120.0)
+    prepared(folder, tmp_path, True)
+    bench = Bench(tmp_path, 120.0, RATE)
     twice = [t for t, _ in found_hits(bench.track("short 120 bpm.wav", unchanged(0.0), 4, 1))]
     half = len(twice) // 2
     assert np.subtract(twice[half:], twice[:half]) == pytest.approx(np.full(half, 4.0), abs=0.01)
@@ -622,22 +675,33 @@ def test_a_short_recording_repeats_whole_and_a_long_one_gives_a_passage(tmp_path
         assert np.abs(times / 0.5 - np.round(times / 0.5)).max() < 0.03 and times[0] < 0.02  # starts on a bar
         counts.add(len(times))
     assert len(counts) > 1
+    # At half speed, four bars need two bars of the recording. The last two have seven hits, and those before eight.
+    assert len(found_hits(bench.track("long 120 bpm.wav", unchanged(0.99, True), 4, 1, 2))) == 7
 
 
 FIXED = {"order.change", "order.evolve", "order.phrase", "order.palette", "order.rests", "order.swing",
          "order.tightness", "order.rhythm", "order.step", "order.accent", "treat.move_chance", "treat.fit.stretch"}
 
 
-def assert_untouched(recipe, structure, bench):
-    """A structural recording leads, and plays all its hits in order at their own times."""
+def assert_settings(recipe, structure):
+    """A structural recording leads, and no setting moves its hits."""
     used = [i for i, name in enumerate(recipe.sources) if name in structure]
     assert used == [0], recipe
     between = recipe.values.get("between", {})
     assert {between.get(f"{g}.direction", "ab") for g in ("rhythm", "match", "control", "imprint")} == {"ab"}
-    own = recipe.values["own"]
-    own = own[0] if isinstance(own, list) else own
+    own = own_values(recipe)
     assert own["order.method"] == "original" and own["cut.method"] == "hits" and not FIXED & set(own)
     assert not {f"chance.{e}" for e in ("stutter", "reverse", "stretch", "echo", "pitch")} & set(own)
+
+
+def own_values(recipe):
+    own = recipe.values["own"]
+    return own[0] if isinstance(own, list) else own
+
+
+def assert_untouched(recipe, bench):
+    """The structural recording plays all its hits in order at their own times."""
+    own = own_values(recipe)
     slow = recipe.values.get("slow", 1)
     name = recipe.sources[0]
     settings = bench.slice_settings(own, recipe.bars, recipe.seed)
@@ -654,12 +718,12 @@ def assert_untouched(recipe, structure, bench):
 
 
 @pytest.mark.parametrize("structure", [
-    ["uneven 120 bpm.wav"], ["uneven 120 bpm.wav", "beat one.wav"], ["loose.wav"],
+    ["uneven 120 bpm.wav", "beat one.wav"], ["loose.wav"],
     ["uneven 120 bpm.wav", "beat one.wav", "loose.wav", "low tone.flac", "machine.wav"],
-], ids=["one", "two", "loose", "all"])
-def test_no_group_changes_a_structural_recording(marked, tmp_path, structure):
-    heard, bench = in_order(marked, structure, tmp_path)
-    led = Counter()
+], ids=["two", "loose", "all"])
+def test_no_group_changes_a_structural_recording(in_order, tmp_path, structure):
+    heard, bench = in_order(structure, tmp_path)
+    led, seen = Counter(), set()
     for seed in (1, 2, 3):
         planner = Planner(heard, 2, 0.8, seed)
         groups = {g for g in GROUPS if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items())}
@@ -671,7 +735,10 @@ def test_no_group_changes_a_structural_recording(marked, tmp_path, structure):
             two = len(r.sources) > 1
             led[two and r.sources[0] in structure, two] += 1
             if set(r.sources) & set(structure):
-                assert_untouched(r, structure, bench)
+                assert_settings(r, structure)
+                if (r.maker, r.sources[0]) not in seen:  # cutting is slow, so once for each kind and recording
+                    assert_untouched(r, bench)
+                seen.add((r.maker, r.sources[0]))
             assert r.values.get("between", {}).get("match.direction", "ab") in ("ab", "ab,ba")
     if len(structure) < 5:
         assert 0.5 < led[True, True] / (led[True, True] + led[False, True]) < 0.9  # about 70 percent
@@ -682,8 +749,8 @@ def test_no_group_changes_a_structural_recording(marked, tmp_path, structure):
 PLAYED = [name for name, part in MIX.items() if part.group == "instruments"]
 
 
-def test_only_recordings_that_ring_are_played(marked, tmp_path):
-    heard, _ = in_order(marked, ["uneven 120 bpm.wav"], tmp_path)
+def test_only_recordings_that_ring_are_played(in_order, tmp_path):
+    heard, _ = in_order(["uneven 120 bpm.wav"], tmp_path)
     rings = {h.name for h in heard if any(h.rings.values())}
     assert "low tone.flac" in rings and "beat one.wav" not in rings
     planner = Planner(heard, 2, 0.5, 1)
@@ -697,8 +764,8 @@ def test_only_recordings_that_ring_are_played(marked, tmp_path):
         assert all("pattern" in r.values for r in recipes if len(r.sources) == 1 and "share" in r.values)
 
 
-def test_a_leader_without_clear_hits_is_replaced(marked, tmp_path):
-    heard, bench = in_order(marked, ["machine.wav"], tmp_path)
+def test_a_leader_without_clear_hits_is_replaced(in_order, tmp_path):
+    heard, bench = in_order(["machine.wav"], tmp_path)
     machine = next(h for h in heard if h.name == "machine.wav")
     machine.clear_hits = 0.0
     planner = Planner(heard, 2, 0.5, 1)
@@ -720,8 +787,9 @@ def test_the_choice_is_spread_over_the_recordings_that_ring(heard):
 
 
 def test_a_kit_of_instruments_has_every_kind_and_says_what_it_is(marked, tmp_path):
-    settings = KitSettings(sounds=5, bars=2, workers=1, groups=("instruments",), structure=("uneven",))
-    made = make_kit([marked], tmp_path, settings).summary
+    settings = KitSettings(sounds=4, bars=1, workers=1, groups=("instruments",), structure=("uneven",))
+    files = [marked / name for name in ("uneven 120 bpm.wav", "low tone.flac", "machine.wav")]
+    made = make_kit(files, tmp_path, settings).summary
     assert {s["maker"] for s in made["sounds"]} == set(PLAYED)
     assert all(s["tracks"][0].startswith("Instrument 0") for s in made["sounds"])
     assert all(s["low_share"] >= 0.5 for s in made["sounds"] if s["maker"] == "instrument-bass")
@@ -729,8 +797,9 @@ def test_a_kit_of_instruments_has_every_kind_and_says_what_it_is(marked, tmp_pat
 
 
 def test_instruments_come_on_top_and_leave_the_other_sounds_as_they_are(marked, tmp_path, monkeypatch):
-    monkeypatch.setattr(KitSettings, "count", lambda self, files: 9)
-    made = [make_kit([marked], tmp_path / str(len(groups)), KitSettings(bars=1, workers=1, groups=groups)).summary["sounds"]
+    monkeypatch.setattr(KitSettings, "count", lambda self, files: 5)
+    files = [marked / "beat one.wav", marked / "low tone.flac"]
+    made = [make_kit(files, tmp_path / str(len(groups)), KitSettings(bars=1, workers=1, groups=groups)).summary["sounds"]
             for groups in (("hits",), ("hits", "instruments"))]
     without, with_them = ([{k: v for k, v in s.items() if k != "seconds"} for s in sounds] for sounds in made)
     assert with_them[: len(without)] == without
@@ -740,8 +809,8 @@ def test_instruments_come_on_top_and_leave_the_other_sounds_as_they_are(marked, 
 def test_without_a_ringing_recording_the_group_is_left_out(tmp_path):
     save(tmp_path, "beat.wav", drums())
     save(tmp_path, "beat two.wav", drums(seed=1, tempo=100))
-    made = make_kit([tmp_path], tmp_path / "out", KitSettings(sounds=2, bars=1, workers=1, groups=("drums", "instruments")))
-    assert {s["group"] for s in made.summary["sounds"]} == {"drums"}
+    made = make_kit([tmp_path], tmp_path / "out", KitSettings(sounds=1, bars=1, workers=1, groups=("percussion", "instruments")))
+    assert {s["group"] for s in made.summary["sounds"]} == {"percussion"}
     assert any("No recording rings clearly" in r for r in made.summary["remarks"])
     with pytest.raises(ValueError, match="No recording rings clearly"):
         make_kit([tmp_path], tmp_path / "out", KitSettings(bars=1, workers=1, groups=("instruments",)))
@@ -767,50 +836,21 @@ def test_a_part_of_a_name_marks_a_file():
         hearing.named(["guitar"], names)
 
 
-@pytest.mark.parametrize("structure, groups", [
-    (("uneven",), ("drums", "imprints", "pairs")), (("uneven", "loose"), ("drums", "bass", "pairs")),
-    (("uneven", "beat", "loose", "low", "machine"), ("drums", "hits")),
-], ids=["one", "two", "all"])
-def test_a_kit_with_structural_recordings(marked, tmp_path, structure, groups):
-    settings = KitSettings(sounds=7, bars=1, workers=1, groups=groups, structure=structure)
-    made = make_kit([marked], tmp_path, settings).summary
-    kept = {s["sources"][0] for s in made["sounds"] if s["maker"] == "drums-kept"}
-    assert kept == set(made["structure"]) == {r["name"] for r in made["recordings"] if r["structure"]}
-    assert len(kept) == len(structure) and json.loads(json.dumps(made))["settings"]["structure"] == list(structure)
-    for s in made["sounds"]:
-        assert not set(s["sources"][1:]) & kept
-    text = " ".join(made["remarks"])
-    assert ("loose.wav has no steady rhythm" in text) == ("loose" in structure)
-    assert ("Hit" in text) == (len(structure) == 5)
-
-
 def test_a_suggestion_names_the_clear_rhythms(kit, marked, tmp_path):
     assert any("clearest steady rhythm" in r and "beat one.wav" in r for r in kit.summary["remarks"])
     with pytest.raises(ValueError, match="need another recording"):
         make_kit([marked / "beat one.wav"], tmp_path, KitSettings(workers=1, groups=("hits",), structure=("beat",)))
 
 
-def test_the_page_lists_the_files_to_mark(marked, tmp_path):
-    from ession.kit import gui
-    assert "beat one.wav" in gui.names_of(str(marked), None)
-    assert gui.names_of("", None) == gui.names_of(str(marked / "nothing"), None) == []
-    settings = KitSettings(sounds=2, bars=1, workers=1, groups=("drums",), structure=("beat one.wav",))
-    (tmp_path / "kit" / "recordings").mkdir(parents=True)
-    (tmp_path / "kit" / "recordings" / "beat one.wav").write_bytes(b"another file with this name")
-    gui.run("", [str(marked / "beat one.wav")], "", settings, lambda *_: None, tmp_path)
-    (listing,) = (tmp_path / "kit").glob("*.json")
-    assert json.loads(listing.read_text(encoding="utf-8"))["structure"] == ["beat one (2).wav"]
-
-
 # ── The change halfway, the names and the number ────────────────
 
 
 @pytest.fixture(scope="module")
-def developed(marked, tmp_path_factory):
+def developed(marked, shared):
     """A kit of loops with four bars, so that each half has two."""
-    settings = KitSettings(sounds=9, bars=4, workers=1, structure=("uneven",), stems=True,
-                           groups=("drums", "percussion", "bass", "imprints", "pairs", "textures"))
-    return make_kit([marked], tmp_path_factory.mktemp("developed"), settings)
+    settings = KitSettings(sounds=5, bars=4, workers=1, structure=("uneven",), stems=True,
+                           groups=("drums", "bass", "pairs", "textures"))
+    return shared("developed", lambda folder: make_kit([marked], folder, settings))
 
 
 def _halves(kit):
@@ -829,7 +869,7 @@ def _halves(kit):
 def test_every_loop_changes_a_little_halfway(developed):
     from ession.kit.halfway import CHANGES, LARGEST, LARGEST_NEXT, ORDERED, SMALLEST, difference
     halves = _halves(developed)
-    assert len(halves) >= 9
+    assert len(halves) >= 6  # five sounds, and a pair has two tracks
     for i, (entry, told, first, second) in enumerate(halves):
         own = difference(first, second)
         assert own == pytest.approx(told["decibels"], abs=0.3)
@@ -837,6 +877,27 @@ def test_every_loop_changes_a_little_halfway(developed):
         assert told["change"] in ({*ORDERED, "goes on"} if "uneven.wav" in entry["sources"] else CHANGES)
         others = [difference(first, h[2]) for h in halves if h[0] is not entry]
         assert own < 0.6 * np.median(others)
+
+
+@pytest.mark.parametrize("structure, groups", [
+    (("uneven",), None), (("uneven", "loose"), ("drums", "imprints")),
+    (("uneven", "beat", "loose", "low", "machine"), ("drums", "hits")),
+], ids=["one", "two", "all"])
+def test_a_kit_with_structural_recordings(marked, tmp_path, request, structure, groups):
+    if groups:
+        settings = KitSettings(sounds=len(structure) + 1, bars=1, workers=1, groups=groups, structure=structure)
+        files = [marked] if len(structure) == 5 else [next(marked.glob(f"{n}*")) for n in (*structure, "low tone")]
+        made = make_kit(files, tmp_path, settings).summary
+    else:
+        made = request.getfixturevalue("developed").summary
+    kept = {s["sources"][0] for s in made["sounds"] if s["maker"] == "drums-kept"}
+    assert kept == set(made["structure"]) == {r["name"] for r in made["recordings"] if r["structure"]}
+    assert len(kept) == len(structure) and json.loads(json.dumps(made))["settings"]["structure"] == list(structure)
+    for s in made["sounds"]:
+        assert not set(s["sources"][1:]) & kept
+    text = " ".join(made["remarks"])
+    assert ("loose.wav has no steady rhythm" in text) == ("loose" in structure)
+    assert ("Hit" in text) == (len(structure) == 5)
 
 
 def test_hits_fills_and_loops_that_break_up_stay_as_they_are(heard):

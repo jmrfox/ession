@@ -221,8 +221,9 @@ def test_drift_changes_bars(drums):
     assert any(not np.allclose(bars[b], bars[0], atol=1e-3) for b in range(1, 8))
 
 
-@pytest.mark.parametrize("tempo", [120.0, 133.0, 140.0, 145.0, 160.8, 174.3])
-@pytest.mark.parametrize("sr", [22050, 44100, 48000])
+@pytest.mark.parametrize("tempo, sr", [
+    (120.0, 44100), (133.0, 22050), (140.0, 48000), (145.0, 44100), (160.8, 22050), (174.3, 48000),
+])
 def test_hits_land_exactly_and_never_drift(tempo, sr):
     # Every step is a whole number of samples, so step k of a loop of
     # any length is at exactly k steps, and loops of 4, 8 and 16 bars at

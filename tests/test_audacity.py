@@ -55,8 +55,7 @@ def test_every_setting_and_sample_is_read_back(tmp_path):
     assert [p.name for p in path.parent.iterdir()] == ["a b.aup3"]
 
 
-@pytest.mark.parametrize("bits", [16, 24])
-@pytest.mark.parametrize("fmt", ["wav", "flac"])
+@pytest.mark.parametrize("bits, fmt", [(16, "wav"), (24, "flac")])
 def test_a_long_file_is_read_in_parts_without_loss(tmp_path, bits, fmt):
     audio = noise(BLOCK + 1000, 2)
     audio.bit_depth = bits

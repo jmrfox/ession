@@ -68,6 +68,9 @@ def noise_bursts(sr=SR) -> Audio:
     return Audio(x * (1 + np.sin(2 * np.pi * 0.5 * np.arange(4 * sr) / sr)), sr)
 
 
+SOURCES = (drum_loop, bass_line, one_shot, noise_bursts, drone)
+
+
 @pytest.fixture(scope="module")
 def drums():
     return prepare(drum_loop(), "drums.wav", tempo=120)
@@ -246,8 +249,10 @@ def test_more_change_only_adds_changes(drums):
     assert all(a <= b for a, b in zip(changed, changed[1:]))
 
 
-@pytest.mark.parametrize("method", ORDERS)
-@pytest.mark.parametrize("rhythm", RHYTHMS)
+# Every order and every rhythm. Orders with a pattern of their own ignore the rhythm.
+@pytest.mark.parametrize("method, rhythm", [
+    *((m, "source") for m in ORDERS), *(("shuffle", r) for r in RHYTHMS if r != "source"),
+])
 def test_every_order_fills_the_loop_and_repeats_with_its_seed(drums, method, rhythm):
     settings = OrderSettings(method, rhythm=rhythm, change=0.3, voices=2, phrase=1, evolve=0.3)
     pieces, grid, events = ordered(drums, settings, bars=3, seed=5)
@@ -317,8 +322,10 @@ def test_a_sound_shorter_than_half_a_grid_piece_is_one_piece():
     assert [(p.start, p.end) for p in pieces.pieces] == [(0, len(pieces.material.audio))]
 
 
-@pytest.mark.parametrize("lead", (0.0, 0.01, 0.015, 0.03, 0.1))
-@pytest.mark.parametrize("method", [m for m in CUTS if m != "grains"])
+@pytest.mark.parametrize("method, lead", [
+    # A start of more than 20 milliseconds is treated in another way, so every method gets one.
+    *((m, 0.03) for m in CUTS if m != "grains"), *(("hits", lead) for lead in (0.0, 0.01, 0.015, 0.1)),
+])
 def test_the_first_hit_is_played_after_a_silent_start(method, lead):
     data = drum_loop().to_stereo().data
     padded = np.concatenate([np.zeros((int(lead * SR), 2)), data, np.zeros((3000, 2))])
@@ -460,9 +467,11 @@ def test_unchanged_settings_return_the_recording():
     assert np.allclose(loop.mix, source * scale, atol=1e-9)
 
 
-@pytest.mark.parametrize("name", PRESETS)
-@pytest.mark.parametrize("make", (drum_loop, bass_line, one_shot, noise_bursts, drone))
-def test_every_preset_works_on_every_kind_of_source(name, make):
+# Every preset with two kinds of source, and every kind of source at least twice.
+@pytest.mark.parametrize("name, make", [
+    (name, SOURCES[(i + k) % len(SOURCES)]) for i, name in enumerate(PRESETS) for k in (0, 2)
+])
+def test_every_preset_works_on_each_kind_of_source(name, make):
     material = prepare(make())
     settings = preset_settings(name)
     settings.variations = 2
@@ -627,6 +636,8 @@ def test_cutting_does_not_depend_on_rate_tempo_or_volume(sr, tempo, volume):
     hits = find_hits(material, 0.5, 60)
     assert len(hits) == 16
     assert np.abs(hits - np.arange(16) * slot).max() < 0.012 * sr
+    if volume == 1:
+        return  # the same recording twice
     loud = prepare(Audio(data, sr), tempo=tempo)
     for name in PRESETS:
         settings = preset_settings(name)

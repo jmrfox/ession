@@ -47,8 +47,7 @@ def share(audio, low, high):
 # ── Loops ────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("rate", [6000, 8000, 11025])
-@pytest.mark.parametrize("seconds", [0.7, 2.0, 5.3])
+@pytest.mark.parametrize("rate, seconds", [(6000, 5.3), (8000, 0.7), (11025, 2.0), (11025, 5.3)])
 def test_as_loop_has_the_exact_length_and_no_jump(rate, seconds):
     source = Audio(tone(97.3, 3 * rate, rate), rate)
     out = as_loop(source, seconds, SR)

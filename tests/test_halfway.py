@@ -78,7 +78,7 @@ def test_the_second_half_is_nearer_than_any_other_loop():
     loops = [beat(), beat(2.6, 1, every=3), drone(), drone(330)]
     for i, sound in enumerate(loops):
         others = [difference(sound, other) for j, other in enumerate(loops) if j != i]
-        for change in CHANGES:
+        for change in list(CHANGES)[i % 3 :: 3]:  # each change with one beat and one drone or more
             assert develop(sound, values(change), RATE, BAR, 1)[2] < 2 / 3 * min(others)
 
 
