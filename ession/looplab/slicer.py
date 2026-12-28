@@ -425,7 +425,11 @@ def render(
         loud = [strength[e.piece] + 20 * np.log10(max(e.gain, 1e-6)) for e in events]
         numbers = thinned(events, loud, s.order.thin, grid.step)
         events = [events[i] for i in numbers]
-    gaps = until_next(events, grid.length, SAME_MOMENT * sr) if t.choke else [0.0] * len(events)
+    gaps = [0.0] * len(events)
+    for voice in range(count if t.choke else 0):  # each voice is a track of its own
+        own = [i for i, e in enumerate(events) if e.voice == voice]
+        for i, gap in zip(own, until_next([events[i] for i in own], grid.length, SAME_MOMENT * sr)):
+            gaps[i] = gap
     for number, event, until in zip(numbers, events, gaps):
         player.play(voices[event.voice], event, number, until, t.choke)
     if t.harshness:

@@ -119,7 +119,7 @@ If a piece and its slot (the time until the next event) differ in length, you ch
 
 ### Less crowded, softer or harsher
 
-Three settings work on the whole loop and are off at first. `order.thin` leaves out a share of the hits, the weakest first. `treat.choke` stops a piece when the next one starts. `treat.harshness` makes the loop softer (down to −1) or harsher (up to 1) at the same loudness. If a loop has several patterns, each pattern is made harsher separately, so that they still add up to the loop. [Page 18](18-two-recordings.md#fewer-and-shorter-hits) gives the formulas.
+Three settings work on the whole loop and are off at first. `order.thin` leaves out a share of the hits, the weakest first. `treat.choke` stops a piece when the next one starts. `treat.harshness` makes the loop softer (down to −1) or harsher (up to 1). It keeps the loudness, but the highest peak of the finished loop is then set to −1 decibel as always. **Limitation:** loops with different harshness can therefore differ in loudness. In a test with synthetic drums, the difference was 1.4 decibels. If a loop has several patterns, a piece is only stopped by the next piece of its own pattern, and each pattern is made harsher separately, so that the patterns still add up to the loop. [Page 18](18-two-recordings.md#fewer-and-shorter-hits) gives the formulas.
 
 ### Moving notes within the key
 

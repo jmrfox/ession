@@ -95,8 +95,8 @@ class TreatSettings:
     fit: str = "whole"
     """What happens if a piece and its slot differ in length (:data:`FITS`)."""
     choke: float = 0.0
-    """How much a piece is shortened when the next one of its track starts:
-    0 lets it ring, 1 stops it (:func:`choked`)."""
+    """How much a piece is shortened when the next one of its track (or of
+    its pattern) starts: 0 lets it ring, 1 stops it (:func:`choked`)."""
     harshness: float = 0.0
     """Of the whole track: -1 is softest, 0 changes nothing, 1 is harshest
     (:func:`ession.looplab.mixing.set_harshness`)."""
