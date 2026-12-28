@@ -34,7 +34,7 @@ uv run scripts/song_kit.py my_sounds --seed 2
 
 | Option | Meaning |
 | --- | --- |
-| `--sounds 40` | How many sounds, up to 120. Automatic gives 40 for up to 13 files, 52 for 20, and never more than 60. The group **Instrument** adds about one ninth to this. If you type a number, it includes the instruments. |
+| `--sounds 40` | How many sounds, up to 120. Automatic gives 40 for up to 13 files, 52 for 20, and never more than 60. The group **Instrument** adds about one ninth to this. If the total would then be above 60, the other groups get fewer sounds: at most 54, together with 6 instruments. If you type a number, it includes the instruments. |
 | `--tempo 140` | The project tempo in beats per minute (BPM). Automatic takes the tempo of the rhythmic recording that is nearest to the others, and prefers to slow the others down. A loop of 80 BPM also fits a project with 160, so the result can be twice or half of what you expect. |
 | `--bars 4` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Usual is 8. Single hits and fills are shorter, and sounds that break up or turn into another one last at least 8 bars. |
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
@@ -93,7 +93,7 @@ In all groups except **Instrument**, you hear recorded sound that was cut, moved
 
 In an **Instrument** track, ession first measures at which frequencies a recording rings. It then calculates new tones at these frequencies, and can move them to other notes. What strikes the tones is recorded: a hit of the recording itself or the sound of another recording. The notes of bass lines and chords are chosen by the program. If no other recording leads, the rhythm comes from a pattern generator. The name of the group stands at the start of each track name, for example *Instrument 02 springs, bass line*, so you can always tell these sounds from the others.
 
-Instruments also get the small change halfway. If a structural recording leads one, only *thin*, *filter* and *harshness* are used. With the automatic number of sounds, the instruments come on top, and all other sounds are the same with and without them.
+Instruments also get the small change halfway. If a structural recording leads one, only *thin*, *filter* and *harshness* are used. With the automatic number of sounds, the instruments come on top. All other sounds are then the same with and without them, as long as the total stays at 60 or less. This is the case for up to 21 files.
 
 Only a recording that rings clearly is used, and this is measured. If there is none, the group is left out and the program says so. To make a project without calculated tones, remove the tick at **Instrument** on the page under **Which kinds of sounds**, or name only the other groups:
 

@@ -866,3 +866,10 @@ def test_a_track_is_called_low_only_if_it_is(workshop, heard, tmp_path, pitch, l
 def test_the_usual_number_of_sounds():
     assert [KitSettings().count(n) for n in (1, 5, 20, 40)] == [40, 40, 52, 60]
     assert KitSettings(sounds=7).count(20) == 7 and KitSettings().bars == 8
+    recorded = tuple(g for g in GROUPS if g != "instruments")
+    for files, others, instruments in (17, 47, 5), (21, 54, 6), (29, 54, 6), (100, 54, 6):
+        wanted = KitSettings().shares(files, tuple(GROUPS))
+        assert wanted.pop("instruments") == instruments and sum(wanted.values()) == others
+        assert wanted == shares(others, recorded)
+    assert sum(KitSettings().shares(29, recorded).values()) == 60
+    assert sum(KitSettings(sounds=70).shares(29, tuple(GROUPS)).values()) == 70

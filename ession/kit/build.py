@@ -35,6 +35,8 @@ from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
 MOST_SOUNDS = 120
+USUAL_MOST = 60
+"""The largest number of sounds if no number is typed."""
 """The largest number of sounds in one project."""
 
 THREADS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -95,9 +97,21 @@ class KitSettings:
     def count(self, files: int) -> int:
         """The number of sounds. Automatic gives 40 for up to 13 recordings, 52 for 20, and 60 at most.
 
-        The automatic number does not contain the instruments. They add about one ninth.
+        The automatic number does not contain the instruments (:meth:`shares`).
         """
-        return self.sounds or min(60, max(40, round(16 + 1.8 * files)))
+        return self.sounds or min(USUAL_MOST, max(40, round(16 + 1.8 * files)))
+
+    def shares(self, files: int, groups: tuple[str, ...]) -> dict[str, int]:
+        """How many sounds each of the groups gets.
+
+        With the automatic number, instruments come on top, one for every nine other
+        sounds. If the total would pass :data:`USUAL_MOST`, the other groups give way.
+        """
+        count, recorded = self.count(files), tuple(g for g in groups if g != "instruments")
+        if self.sounds or not recorded or recorded == groups:
+            return shares(count, groups)
+        count = min(count, USUAL_MOST * 9 // 10)
+        return {**shares(count, recorded), "instruments": round(count / 9)}
 
 
 # ── Work that runs in other processes ───────────────────────────
@@ -375,16 +389,13 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
         with Crew(s.workers, progress) as crew:
             heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
             tempo, origin = listen.choose_tempo(heard, s.tempo)
-            count = s.count(len(heard))
             planner = Planner(heard, s.bars, s.wild, s.seed, tempo=tempo)
             groups = tuple(g for g in s.groups if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items()))
             remarks = _remarks(heard, [g for g in s.groups if g not in groups])
             if not groups:
                 raise ValueError(" ".join(remarks))
-            wanted = shares(count, groups)
+            wanted = s.shares(len(heard), groups)
             recorded = tuple(g for g in groups if g != "instruments")
-            if not s.sounds and recorded and recorded != groups:  # instruments come on top of the usual number
-                wanted = {**shares(count, recorded), "instruments": round(count / 9)}
             # Instruments are planned and chosen alone, so the other sounds are the same with and without them.
             parts = [{g: wanted[g] for g in recorded}, {g: wanted[g] for g in groups if g not in recorded}]
             recipes, made, kept, dropped = [], [], [], {}
