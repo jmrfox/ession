@@ -125,7 +125,7 @@ The loop has no beginning for this calculation: it is repeated until the amount 
 
 The steps always run in this order: each recording is cut and ordered; rhythm; matching; the pieces are treated and placed; loudness control; the volume of each track.
 
-All recordings are converted to one sample rate (the highest, unless you choose one). Every file has exactly $16 B S$ samples, for $B$ bars and a sixteenth note of $S$ samples, as on [page 15](15-loop-lab.md#the-mathematics-of-an-exact-loop). What runs past the end is added at the start.
+All recordings are converted to one sample rate (the highest, unless you choose one). Every file has exactly $16 B S$ samples, for $B$ bars and a sixteenth note of $S$ samples, as on [page 15](15-loop-lab.md#the-mathematics-of-an-exact-loop). What runs past the end is added at the start. A piece that is longer than the whole loop, such as a drone without hits, stops after one loop, so that it is not laid over itself.
 
 One single number then multiplies *all* tracks of *all* variations of a set, so that the highest peak of any track or mix is −1 decibel. This has three results. The balance between the recordings stays as it was, the tracks add up to the mix exactly, and two variations can be compared without a hidden change of loudness. Use `levels=equal` if one recording is far too quiet, and `a.volume` or `b.volume` to set the balance by hand. **Limitation:** the peak is that of the samples. Between two samples the real wave can be slightly higher.
 

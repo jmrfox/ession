@@ -129,6 +129,8 @@ def settings_from(args: argparse.Namespace, count: int) -> InteractionSettings:
             raise ValueError(f"Write --set NAME=VALUE, not {text!r}")
         settings.set(name.strip(), value.strip())
     if args.sweep:
+        if args.compare not in (None, "sweep"):
+            raise ValueError("--sweep already says what to compare, so leave out --compare.")
         name, first, last = args.sweep
         settings.compare, settings.sweep = "sweep", name
         settings.sweep_from, settings.sweep_to = float(first), float(last)

@@ -808,7 +808,8 @@ def render_interaction(
             )
 
     players = [
-        Player(r.pieces, r.settings.treat, grid.step, frozenset(r.settings.excluded), seeds[i], draws)
+        Player(r.pieces, r.settings.treat, grid.step, frozenset(r.settings.excluded), seeds[i], draws,
+               longest=grid.length)
         for i, r in enumerate(recordings)
     ]
     sound = [np.zeros((grid.length, 2)) for _ in range(count)]
@@ -824,9 +825,14 @@ def render_interaction(
             if a not in amounts:
                 amounts[a] = control_amount(sound[a], rate, s.control)
                 if not amounts[a].any():
+                    result = (
+                        "its loudness controls nothing" if s.control.mode == "duck"
+                        else f"it never opens the other track, which stays {s.control.depth:g} "
+                        "decibels lower"
+                    )
                     warnings.append(
                         f"Track {LABELS[a]} has no sound between {s.control.low:g} and "
-                        f"{s.control.high:g} hertz, so its loudness controls nothing."
+                        f"{s.control.high:g} hertz, so {result}."
                     )
             gains[f] = gains[f] * control_gain(amounts[a], s.control)
         sound = [x * gain[:, None] for x, gain in zip(sound, gains)]

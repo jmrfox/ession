@@ -102,6 +102,35 @@ def test_without_interactions_each_track_is_the_recording_alone(drums, bass):
     assert np.allclose(a / np.abs(a).max(), b / np.abs(b).max(), atol=1e-5)
 
 
+def test_a_drone_longer_than_the_loop_is_not_laid_over_itself(drums):
+    t = np.arange(9 * SR) / SR
+    source = Audio(np.linspace(0.1, 0.9, len(t)) * np.sin(2 * np.pi * 110 * t), SR)
+    long = cut(prepare(source, "drone", timing="none"))
+    assert len(long) == 1
+    track = one([drums, long], only("")).tracks[1][:, 0].astype(float)
+    assert len(track) < len(t) / 2
+    middle = slice(1000, len(track) - 1000)
+    heard, wanted = track[middle], source.data[: len(track)][middle].reshape(-1)
+    assert np.corrcoef(heard, wanted)[0, 1] > 0.9999
+    steps = np.abs(np.diff(np.concatenate([track, track[:1]])))
+    assert steps[-1] <= steps[:-1].max()
+
+
+@pytest.mark.parametrize("mode, words", [("duck", "controls nothing"), ("open", "stays 12 decibels lower")])
+def test_warning_about_a_leader_without_sound_in_the_band(mode, words):
+    t = np.arange(4 * SR) / SR
+    low = cut(prepare(Audio(0.5 * np.sin(2 * np.pi * 50 * t), SR), "low", 120))
+    settings = only("control", mode=mode, low=9000, high=9500)
+    assert words in one([low, low], settings).warnings[0]
+
+
+def test_a_sweep_is_not_ignored_silently(tmp_path, caplog):
+    file = str(drum_loop().write(tmp_path / "d.wav"))
+    words = ["--interact", file, file, "--sweep", "rhythm.share", "0", "1", "--compare", "chance"]
+    assert cli.main([*words, "--out", str(tmp_path / "out")]) == 2
+    assert "leave out --compare" in caplog.text
+
+
 def test_balance_is_kept_and_volume_changes_it(drums, bass):
     quiet = cut(prepare(Audio(drum_loop().data * 0.1, SR), "q.wav", 120))
 

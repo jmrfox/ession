@@ -304,15 +304,18 @@ class Player:
     """Turns events into sound: it treats each piece and places it in a loop.
 
     ``seed`` and ``draws`` decide the random treatment. A piece that is
-    treated in the same way twice is computed once.
+    treated in the same way twice is computed once. A whole piece stops after
+    ``longest`` samples, so that a drone is not laid over itself in a loop
+    that is shorter than the drone (None: no limit).
     """
 
     def __init__(
         self, sounds: PieceSet, treat: TreatSettings, step: int,
         excluded: frozenset[int] = frozenset(), seed: int = 0, draws: int = 0,
+        longest: int | None = None,
     ) -> None:
         self.sounds, self.settings, self.step = sounds, treat, step
-        self.seed, self.draws = seed, draws
+        self.seed, self.draws, self.longest = seed, draws, longest
         self.key = None
         if treat.move_chance > 0 or treat.chance.get("ring"):
             # Ringing uses the pitch of the piece. Without this line it would
@@ -346,9 +349,13 @@ class Player:
         name = (event.piece, length, round(move, 6), tuple(chosen.items()))
         if name not in self._cache:
             hz = None if piece.pitch is None else 440 * 2 ** ((piece.pitch - 69) / 12)
+            edge = int(EDGE_SECONDS * sr)
+            raw = sounds.raw(event.piece)
+            if self.longest and t.fit == "whole":
+                raw = raw[: self.longest + edge]  # the fades overlap where the loop repeats
             self._cache[name] = treat(
-                sounds.raw(event.piece), sr, t, chosen, slot, self.step,
-                sounds.fade, int(EDGE_SECONDS * sr), move, hz,
+                raw, sr, t, chosen, slot, self.step,
+                sounds.fade, edge, move, hz,
             )
         gain = event.gain
         if t.even_loudness and not piece.silent:
