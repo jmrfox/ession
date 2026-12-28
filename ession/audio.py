@@ -6,6 +6,8 @@ from typing import Self
 import numpy as np
 import soundfile as sf
 
+from ession.decoding import TAGS, readable
+
 
 class Audio:
     """Base class for audio data."""
@@ -13,7 +15,8 @@ class Audio:
     DEFAULT_SAMPLE_RATE = 44100
 
     FORMATS = ("wav", "flac", "mp3")
-    """File formats that :meth:`read` and :meth:`write` handle.
+    """File formats that :meth:`write` handles. :meth:`read` handles more:
+    see :data:`ession.decoding.READABLE`.
 
     WAV and FLAC store every sample exactly (FLAC compresses without
     losing anything). MP3 throws away detail the ear is unlikely to
@@ -21,7 +24,7 @@ class Audio:
     and end, so an MP3 of a loop does not loop cleanly.
     """
 
-    TAGS = ("title", "artist", "comment", "album", "date", "genre", "copyright")
+    TAGS = TAGS
     """Tag names that :meth:`read` keeps and :meth:`write` writes."""
 
     def __init__(
@@ -57,7 +60,8 @@ class Audio:
     def read(cls, path: str | Path) -> Self:
         """Read an audio file into an Audio object.
 
-        WAV, FLAC and MP3 files can be read (see :attr:`FORMATS`).
+        WAV, FLAC, MP3, M4A, OGG, AIFF and some other files can be read
+        (see :data:`ession.decoding.READABLE`).
         Text tags (title, artist, comment and others in :attr:`TAGS`)
         are kept in :attr:`metadata`.
         The bit depth (how precisely each sample is stored) is taken
@@ -67,10 +71,10 @@ class Audio:
         float. All other files (16 bits or fewer, or compressed formats)
         are marked 16.
         """
-        with sf.SoundFile(str(path)) as f:
+        with readable(path) as sound, sf.SoundFile(str(sound)) as f:
             data = f.read(dtype="float64")
             sr = f.samplerate
-            subtype = f.subtype
+            subtype = f.subtype if sound == Path(path) else "compressed"
             tags = f.copy_metadata()
         bit_depth = {
             "PCM_24": 24, "PCM_32": 32, "FLOAT": 32, "DOUBLE": 32

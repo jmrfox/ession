@@ -37,6 +37,7 @@ import numpy as np
 import soundfile as sf
 
 from ession.audio import Audio
+from ession.decoding import readable, shape
 
 EXTENSION = ".aup3"
 
@@ -173,8 +174,7 @@ def _shape(audio: Audio | str | Path) -> tuple[int, int]:
     """The sample rate and the number of channels."""
     if isinstance(audio, Audio):
         return audio.sample_rate, audio.channels
-    info = sf.info(str(audio))
-    return info.samplerate, info.channels
+    return shape(audio)[:2]
 
 
 def _parts(audio: Audio | str | Path) -> Iterator[np.ndarray]:
@@ -183,7 +183,7 @@ def _parts(audio: Audio | str | Path) -> Iterator[np.ndarray]:
         for i in range(0, len(audio), BLOCK):
             yield audio.data[i:i + BLOCK].astype("<f4")
     else:
-        with sf.SoundFile(str(audio)) as file:
+        with readable(audio) as sound, sf.SoundFile(str(sound)) as file:
             while len(part := file.read(BLOCK, dtype="float32", always_2d=True)):
                 yield part.astype("<f4")
 

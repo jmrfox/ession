@@ -12,7 +12,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 from aup_reader import read_project
+from conftest import save_m4a
 
+from ession.audacity import Track, write_project
 from ession.audio import Audio
 from ession.kit import GROUPS, SOUNDS, KitSettings, Recipe, build, make_again, make_kit
 from ession.kit import listen as hearing
@@ -124,6 +126,18 @@ def test_the_name_decides_nothing_but_the_tempo(tmp_path):
     assert heard.kind == "tonal"
 
 
+def test_an_m4a_file_is_used_like_any_other(tmp_path):
+    path = save_m4a(tmp_path / "low.m4a", tone(), RATE, artist="someone")
+    (heard,), skipped = build.listen_to([tmp_path], KitSettings(workers=1))
+    assert not skipped and heard.kind == "tonal"
+    assert heard.path == str(path.resolve())
+    assert heard.whole == pytest.approx(len(tone()) / RATE, abs=0.03)
+    assert heard.credit["artist"] == "someone"
+    project = write_project(tmp_path / "x.aup3", [Track("low", path)], 120, RATE)
+    data = read_project(project)["tracks"][0]["clips"][0]["data"]
+    assert np.abs(data).max() > 0.1
+
+
 def test_a_kind_can_be_corrected(sounds):
     kinds = {"machine.wav": "changing", "beat one.wav": "texture"}
     heard, _ = build.listen_to([sounds / name for name in kinds], KitSettings(workers=1, kinds=kinds))
@@ -210,7 +224,7 @@ def test_every_recording_is_used_and_none_dominates(kit):
     assert len(used) == 4 and min(used.values()) >= 1
     assert max(used.values()) < COUNT
     assert set(kit.summary["skipped"]) == {"damaged.wav", "song.m4a"}
-    assert "Convert" in kit.summary["skipped"]["song.m4a"]
+    assert "damaged" in kit.summary["skipped"]["song.m4a"]
 
 
 def test_stems_are_the_tracks(kit):

@@ -26,6 +26,7 @@ import soundfile as sf
 from matplotlib.figure import Figure
 
 from ession.audio import Audio
+from ession.decoding import READABLE, shape
 from ession.looplab.analysis import SourceAnalysis, analyze, with_tempo
 from ession.looplab.autokit_cli import default_out_dir, fit_mp3
 from ession.looplab.cutting import Material, PieceSet, describe_timing, prepare
@@ -122,10 +123,10 @@ def load_source(path: str | Path) -> Source:
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"There is no file {path}")
-    if path.suffix.lower().lstrip(".") not in Audio.FORMATS:
-        raise ValueError("Use a WAV, FLAC or MP3 file.")
+    if path.suffix.lower() not in READABLE:
+        raise ValueError("Use a sound file, such as WAV, FLAC, MP3 or M4A.")
     try:
-        channels = sf.info(path).channels
+        channels = shape(path).channels
         if channels > 2:
             raise ValueError(
                 f"{path.name} has {channels} channels. Only mono (1) and stereo (2) "

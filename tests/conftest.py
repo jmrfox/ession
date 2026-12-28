@@ -18,7 +18,9 @@ import sys
 for name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(name, "1")
 
+import av
 import matplotlib
+import numpy as np
 import pytest
 from filelock import FileLock
 
@@ -30,6 +32,21 @@ compiled.only_read()
 
 SR = 8000
 """A low sample rate (samples per second) that keeps the tests fast."""
+
+
+def save_m4a(path, data, rate, **tags):
+    """Write sound to an ``.m4a`` file, as a phone does. ession itself cannot write them."""
+    data = np.asarray(data, dtype="<f4").reshape(len(data), -1)
+    layout = {1: "mono", 2: "stereo"}[data.shape[1]]
+    with av.open(str(path), "w", format="ipod") as file:
+        file.metadata.update(tags)
+        stream = file.add_stream("aac", rate=rate, layout=layout)
+        frame = av.AudioFrame.from_ndarray(data.reshape(1, -1), format="flt", layout=layout)
+        frame.sample_rate = rate
+        frame.pts = 0  # without a time, the file would not state the silence that the encoder adds
+        for part in (frame, None):
+            file.mux(stream.encode(part))
+    return path
 
 
 @pytest.fixture(scope="session")

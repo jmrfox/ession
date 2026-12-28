@@ -27,7 +27,7 @@ Settings:
                  exact tempo to type into a DAW is printed for each style.
   --seed         the same seed always gives the same loops
 
-The input can be WAV, FLAC or MP3. The output is WAV unless --format
+The input can be WAV, FLAC, MP3, M4A and others. The output is WAV unless --format
 flac or --format mp3 is given. MP3 files carry a short silence at the
 start and end, so MP3 loops do not repeat seamlessly.
 """
@@ -65,7 +65,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("input", type=Path, help="Sound file (WAV, FLAC or MP3)")
+    parser.add_argument("input", type=Path, help="Sound file (WAV, FLAC, MP3, M4A and others)")
     parser.add_argument(
         "--out", type=Path, default=None,
         help="Output folder (default: audio/loops/<input name>)",

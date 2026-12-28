@@ -25,6 +25,7 @@ import numpy as np
 import soundfile as sf
 
 from ession.audio import Audio
+from ession.decoding import READABLE, shape
 from ession.instrument import USES, Rhythm, judge
 from ession.looplab.cutting import CutSettings, Material, at_rate, cut, find_hits, prepare
 from ession.looplab.pitch_track import CLEAR, track_pitch
@@ -49,9 +50,6 @@ WINDOW = 45.0
 
 PITCH_SECONDS = 12.0
 BLOCK = 0.05
-SOUND_FILES = {".wav", ".flac", ".mp3", ".ogg", ".aif", ".aiff", ".aifc", ".w64", ".caf", ".au"}
-OTHER_SOUND = {".m4a", ".aac", ".mp4", ".wma", ".opus", ".alac", ".ac3", ".amr", ".webm"}
-"""Sound files that no library of the project can read. They are reported."""
 
 
 @dataclass
@@ -214,7 +212,7 @@ def find_files(places: Iterable[str | Path]) -> tuple[list[Path], dict[str, str]
     for place in map(Path, places):
         if place.is_dir():
             inside = [p for p in place.iterdir() if p.is_file()]
-            chosen = [p for p in inside if p.suffix.lower() in SOUND_FILES | OTHER_SOUND]
+            chosen = [p for p in inside if p.suffix.lower() in READABLE]
         elif place.is_file():
             chosen = [place]
         else:
@@ -223,17 +221,13 @@ def find_files(places: Iterable[str | Path]) -> tuple[list[Path], dict[str, str]
     usable = []
     for path in sorted(found, key=lambda p: (p.name.lower(), str(p))):
         try:
-            info = sf.info(str(path))
-        except (sf.LibsndfileError, OSError):
-            kind = path.suffix.lower()
-            skipped[path.name] = (
-                f"{kind} files cannot be read here. Convert the file to WAV or FLAC first"
-                if kind in OTHER_SOUND else "it could not be read as sound"
-            )
+            info = shape(path)
+        except (sf.LibsndfileError, OSError, ValueError):
+            skipped[path.name] = "it could not be read as sound. It may be damaged"
             continue
         if info.channels > 2:
             skipped[path.name] = f"it has {info.channels} channels, and only 1 or 2 can be used"
-        elif info.frames == 0:
+        elif info.empty:
             skipped[path.name] = "it is empty"
         else:
             usable.append(path)

@@ -39,7 +39,7 @@ necessary.
 
 | Part | What it does |
 | --- | --- |
-| `Audio` | Holds mono or stereo samples and the file's text tags (title, artist, comment). Reads and writes WAV, FLAC and MP3 files, normalizes (scales so the loudest sample reaches a chosen level), trims, joins clips end to end (`concatenate`), layers clips on top of each other (`mix`) and plots the waveform. |
+| `Audio` | Holds mono or stereo samples and the file's text tags (title, artist, comment). Reads WAV, FLAC, MP3, M4A, OGG, AIFF and some other files, writes WAV, FLAC and MP3 files, normalizes (scales so the loudest sample reaches a chosen level), trims, joins clips end to end (`concatenate`), layers clips on top of each other (`mix`) and plots the waveform. |
 | `Note`, `rest` | One sound event: a pitch (in hertz, or a name such as `"C#4"`), a duration and an amplitude (loudness from 0 to 1). A rest is a silent note. |
 | `note_to_freq`, `parse_pitch` | Convert note names to frequencies in hertz. `A4` is 440 Hz. |
 | `Oscillator` | Turns a frequency and a duration into sound, using a sine, square, sawtooth or triangle wave or your own function. It fades each tone in and out over a few milliseconds to avoid clicks. |
@@ -222,7 +222,7 @@ explains what is in a kit and how the sounds are chosen.
 
 ### The loop lab: new loops from one recording
 
-The loop lab cuts one sound file (WAV, FLAC or MP3) into pieces, plays the
+The loop lab cuts one sound file (WAV, FLAC, MP3, M4A and others) into pieces, plays the
 pieces in a new order, and writes the results as loops. Everything you hear
 comes from the recording. The easiest way to use it is the page in your
 browser:

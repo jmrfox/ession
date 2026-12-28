@@ -19,7 +19,7 @@ from urllib.parse import quote
 import gradio as gr
 import soundfile as sf
 
-from ession.audio import Audio
+from ession.decoding import READABLE
 from ession.looplab import session
 from ession.looplab.cutting import CUTS, Material, PieceSet
 from ession.looplab.ordering import ORDERS, RHYTHMS
@@ -365,8 +365,8 @@ def source_steps(
 def source_inputs() -> SimpleNamespace:
     """Draw the fields that choose a recording and a part of it."""
     upload = gr.File(
-        label="Drop in a WAV, FLAC or MP3 file",
-        file_types=[f".{f}" for f in Audio.FORMATS], height=140,
+        label="Drop in a sound file (WAV, FLAC, MP3, M4A and others)",
+        file_types=sorted(READABLE), height=140,
     )
     typed = gr.Textbox(label="Or type the path of a file", placeholder="C:/my sounds/loop.wav")
     open_button = gr.Button("Open this path")

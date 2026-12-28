@@ -28,6 +28,7 @@ import soundfile as sf
 from ession import compiled
 from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
+from ession.decoding import readable, shape
 from ession.kit import halfway, listen
 from ession.kit.bench import Bench, material_file
 from ession.kit.choose import BASS_LOW, Measured, audible, choose, is_bass, measure, slow_copy
@@ -159,10 +160,12 @@ _benches: dict[tuple, tuple[Bench, dict]] = {}
 def _hear(job: _HearJob) -> Heard | str:
     """Prepare and describe one recording. Returns a sentence if that fails."""
     try:
-        start = listen.choose_start(Path(job.path), job.seed) if job.start is None else job.start
         timing = job.timing or listen.timing_for(job.kind)
-        material = listen.load(job.name, job.path, start, job.rate, timing)
-        heard = listen.describe(material, job.name, job.path, start, timing, job.kind)
+        with readable(job.path) as sound:
+            start = listen.choose_start(sound, job.seed) if job.start is None else job.start
+            material = listen.load(job.name, sound, start, job.rate, timing)
+            heard = listen.describe(material, job.name, sound, start, timing, job.kind)
+        heard.path = job.path
         heard.structure = job.structure
         if job.structure and not listen.steady(heard):  # an unsure tempo must not change its speed
             material.tempo, material.beats, material.is_loop, heard.tempo = None, None, False, None
@@ -318,7 +321,7 @@ def _quiet(share: float, text: str) -> None:
 
 def common_rate(paths: Iterable[Path]) -> int:
     """44,100 or 48,000 samples per second: whichever is nearer to more of the files."""
-    rates = Counter(48000 if sf.info(str(p)).samplerate % 48000 == 0 else 44100 for p in paths)
+    rates = Counter(48000 if shape(p).samplerate % 48000 == 0 else 44100 for p in paths)
     return max((44100, 48000), key=lambda r: (rates[r], r == 44100))
 
 
