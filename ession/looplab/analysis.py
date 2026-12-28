@@ -279,6 +279,19 @@ RUMBLE_HZ = 20.0
 """Sound below this frequency (in hertz) is too low to be heard."""
 
 
+def rumble_filter(hz: np.ndarray, below: float = RUMBLE_HZ) -> np.ndarray:
+    """What :func:`without_rumble` does to each frequency, as complex numbers.
+
+    This is a high-pass filter of the second order (Butterworth): 3 decibels
+    less at ``below``, 12 less for each octave under it, and 0.3 less an octave
+    above it. A steeper filter, or one that also works backwards in time,
+    ripples around a strong hit. That cannot be heard, but it hides weaker hits
+    from the analysis.
+    """
+    place = 1j * hz / below
+    return place**2 / (place**2 + np.sqrt(2) * place + 1)
+
+
 def without_rumble(audio: Audio, below: float = RUMBLE_HZ) -> Audio:
     """Remove a constant offset and everything too low to be heard.
 
@@ -288,12 +301,6 @@ def without_rumble(audio: Audio, below: float = RUMBLE_HZ) -> Audio:
     if the end of the recording runs into its start without a jump, the filter
     also runs from the end into the start. Otherwise silence comes first, so
     that a bass that is cut off at the end is not heard at the start.
-
-    This is a high-pass filter of the second order (Butterworth): 3 decibels
-    less at ``below``, 12 less for each octave under it, and 0.3 less an octave
-    above it. A steeper filter, or one that also works backwards in time,
-    ripples around a strong hit. That cannot be heard, but it hides weaker hits
-    from the analysis.
     """
     count = size = len(audio)
     data = audio.data - audio.data.mean(axis=0)
@@ -302,8 +309,7 @@ def without_rumble(audio: Audio, below: float = RUMBLE_HZ) -> Audio:
     if len(steps) and jump > 2 * np.percentile(steps, 99):
         # The filter has faded by 150 decibels after 4 periods of ``below``.
         size = fft.next_fast_len(count + int(4 * audio.sample_rate / below), real=True)
-    place = 1j * fft.rfftfreq(size, 1 / audio.sample_rate) / below
-    keep = place**2 / (place**2 + np.sqrt(2) * place + 1)
+    keep = rumble_filter(fft.rfftfreq(size, 1 / audio.sample_rate), below)
     data = fft.irfft(fft.rfft(data, size, axis=0) * keep[:, None], size, axis=0)[:count]
     out = Audio(data, audio.sample_rate, audio.bit_depth)
     out.metadata = dict(audio.metadata)

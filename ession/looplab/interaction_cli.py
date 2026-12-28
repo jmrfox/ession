@@ -5,18 +5,20 @@ Example (run from the project folder):
     uv run scripts/loop_lab.py --interact drums.wav bass.wav
 
 This writes eight variations into ``audio/loops/drums_bass/``: every
-combination of the three interactions. Open ``index.html`` in that folder
+combination of the first three interactions. Open ``index.html`` in that folder
 to listen. Each variation has one new track for each recording, and the
 mix. The first file is recording A, the second is B, and so on.
 
 A preset fills in the interactions:
 
-  all        all three interactions together
+  all        rhythm, matching and loudness control together
   rhythm     B plays the rhythm of A
   rebuild    A is rebuilt from similar pieces of B
   duck       A pushes B down while it is loud
   open       A opens B, which is almost silent otherwise
   exchange   A plays the rhythm of B, and B that of A
+  imprint-tone, -bands, -hits, -moments, -shared
+             A shapes the sound of B, in five ways
 
 Change any setting with ``--set NAME=VALUE``. ``--list-settings`` prints
 all names. Settings that start with ``a.`` or ``b.`` belong to one

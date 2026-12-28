@@ -1,6 +1,6 @@
 # 19. Audacity projects
 
-Previous: [Two recordings](18-two-recordings.md) · [Index](README.md)
+Previous: [Two recordings](18-two-recordings.md) · [Index](README.md) · Next: [Imprinting](20-imprinting.md)
 
 ## The idea
 

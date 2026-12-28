@@ -183,7 +183,7 @@ def _plan(
     audibility are raised step by step, until the model hears enough.
     """
     count = len(energies)
-    goal = wanted_audibility(amount, count)
+    goal = wanted_audibility(amount, sum(bool(e.any()) for e in energies))
     listener = _Listener(energies, rate)
     covers = [_covering(e, rate) for e in energies]
     everything = np.sum(covers, axis=0)

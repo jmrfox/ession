@@ -16,6 +16,7 @@ from test_looplab import SR, drone, drum_loop
 from ession import Audio
 from ession.looplab import LAYERS, gui, session
 from ession.looplab.gui_interaction import SWEEPS
+from ession.looplab.imprinting import USES
 from ession.looplab.gui_parts import card
 from ession.looplab.interaction import InteractionSettings
 from ession.looplab.session import Favourite
@@ -366,9 +367,13 @@ def test_every_interaction_setting_has_a_control(two):
     shared = [n for n in settings.values() if not n.startswith(("a.", "b."))]
     components = make.inputs[2 : 2 + len(shared)]
     assert all(c.label for c in components)
-    settings.compare = "sweep"
+    settings.compare, settings.imprint.on = "sweep", True
     for name, (_, low, high) in SWEEPS.items():
         settings.sweep = name
+        control = name.partition("imprint.")[2]
+        settings.imprint.sound = "passage" if control in ("find", "position", "length") else "track"
+        settings.imprint.find = control != "position"
+        settings.imprint.method = next((m for m, used in USES.items() if control in used), "tone")
         settings.sweep_from, settings.sweep_to = low or 0, high or 1
         settings.validate()
 

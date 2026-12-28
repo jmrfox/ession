@@ -4,11 +4,12 @@ Previous: [The auto kit](17-auto-kit.md) · [Index](README.md) · Next: [Audacit
 
 ## The idea
 
-The [loop lab](15-loop-lab.md) cuts one recording into pieces and puts them in a new order. This page is about two or more recordings that also change each other. Each recording is cut, ordered and treated with its own settings. Then up to three **interactions** connect them:
+The [loop lab](15-loop-lab.md) cuts one recording into pieces and puts them in a new order. This page is about two or more recordings that also change each other. Each recording is cut, ordered and treated with its own settings. Then up to four **interactions** connect them:
 
 1. **Rhythm:** one recording plays its pieces at the times at which another one plays.
 2. **Matching:** pieces of one recording are replaced by the most similar pieces of another.
 3. **Loudness control:** the loudness of one recording lowers or raises the volume of another.
+4. **Imprint:** the rhythm and tone colour of one recording shape the sound of another. [Page 20](20-imprinting.md) explains it.
 
 In every interaction, one recording **leads** and another **follows**. The recordings have letters: A, B, and so on. The direction `ab` means that A leads and B follows, and `ab,ba` means both ways.
 
@@ -178,7 +179,7 @@ This low energy is therefore removed from every recording when it is loaded, bef
 
 ## Order of the steps, levels and length
 
-The steps always run in this order: low energy is removed; each recording is cut and ordered; rhythm; matching; weak hits are left out; the pieces are treated, shortened and placed; harshness; loudness control; the volume of each track. Make room comes last and only affects the mix that is played.
+The steps always run in this order: low energy is removed; each recording is cut and ordered; rhythm; matching; weak hits are left out; the pieces are treated, shortened and placed; harshness; imprint; loudness control; the volume of each track. Make room comes last and only affects the mix that is played. The harshness of an imprinted track comes after its imprint, because an imprint would even it out again.
 
 All recordings are converted to one sample rate (the highest, unless you choose one). Every file has exactly $16 B S$ samples, for $B$ bars and a sixteenth note of $S$ samples, as on [page 15](15-loop-lab.md#the-mathematics-of-an-exact-loop). What runs past the end is added at the start. A piece that is longer than the whole loop, such as a drone without hits, stops after one loop, so that it is not laid over itself.
 
@@ -189,17 +190,18 @@ One single number then multiplies *all* tracks of *all* variations of a set, so 
 `compare` decides what differs between the variations:
 
 - `chance`: only the random choices.
-- `interactions`: every combination of the interactions that are switched on. Three interactions give eight variations, from none to all.
+- `interactions`: every combination of the interactions that are switched on. Three interactions give eight variations, from none to all, and four give sixteen.
 - `sweep`: one control in equal steps, such as `rhythm.share` from 0 to 1. A control with named options goes through its options. Everything else, also the random numbers, stays the same, so that you hear only this control.
 
 | Preset | What it does |
 | --- | --- |
-| `all` | uses all three interactions |
+| `all` | uses rhythm, matching and loudness control together |
 | `rhythm` | B plays the rhythm of A |
 | `rebuild` | every piece of A is replaced by one of B |
 | `duck` | A pushes B down |
 | `open` | A opens B |
 | `exchange` | A and B exchange their rhythms |
+| `imprint-tone` and four others | A shapes the sound of B ([page 20](20-imprinting.md)) |
 
 ## Example
 
@@ -250,7 +252,7 @@ uv run scripts/loop_lab.py --interact drums.wav machine.wav --set room=0.5 --set
 
 ## What the code does
 
-- `tempo.py` judges and tracks tempos, `interaction.py` holds the three interactions, and `interaction_output.py` writes the files.
+- `tempo.py` judges and tracks tempos, `interaction.py` holds the first three interactions, `imprinting.py` the fourth, and `interaction_output.py` writes the files.
 - Each variation gives `v01_mix.wav`, `v01_A_<name>.wav`, `v01_B_<name>.wav` and so on. `loops.json` lists the files, the project tempo, every setting and every event, and `index.html` plays the files. The `artist` and `comment` tags of every file name *all* sources, because a track of A can contain pieces of B. **Limitation:** the program copies the credits and does not check the licences. If one source forbids commercial use, so does the result.
 - To mix a variation in Audacity, write a project file: `uv run scripts/loop_lab.py --audacity audio/loops/drums_bass --choose 2` ([page 19](19-audacity-projects.md)). To import the files yourself instead, set the project to the **exact tempo** that is shown, and import the tracks at time zero. The mix is only for listening, so do not import it as well.
 - `mixing.py` holds the model of hearing, make room, harshness and the measurement of loudness. The audibility of every track is also in `loops.json`.
