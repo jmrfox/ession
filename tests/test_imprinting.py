@@ -7,7 +7,7 @@ from test_looplab import SR, drum_loop
 
 from ession import Audio
 from ession.circular import Memo, filter_loop
-from ession.imprint import fill_missing
+from ession.imprint import fill_missing, vocode
 from ession.looplab import cli
 from ession.looplab.cutting import CutSettings, cut, prepare
 from ession.looplab.imprinting import (
@@ -15,11 +15,17 @@ from ession.looplab.imprinting import (
     METHODS,
     USES,
     ImprintSettings,
+    _strikes,
     densest,
     passage,
     without_excluded,
 )
-from ession.looplab.interaction import InteractionSettings, apply_preset, make_interactions
+from ession.looplab.interaction import (
+    InteractionSettings,
+    apply_preset,
+    make_interactions,
+    prepare_recordings,
+)
 from ession.looplab.interaction_output import write_interactions
 from ession.looplab.project import save_project
 
@@ -261,3 +267,71 @@ def test_command_line(tmp_path):
     sweep = ["--preset", "imprint-bands", "--sweep", "imprint.shift", "0", "6", "--variations", "3"]
     assert cli.main([*words, *sweep]) == 0
     assert len(list((tmp_path / "out").glob("*_mix.wav"))) == 3
+
+
+def test_many_narrow_bands_treat_the_loop_as_a_circle():
+    """Starting both loops at another place only moves the result."""
+    t = np.arange(2 * SR) / SR
+    tone = np.sin(2 * np.pi * 63 * t) + 0.3 * np.sin(2 * np.pi * 440 * t)
+    hits = np.random.default_rng(1).normal(0, 0.3, len(t)) * np.exp(-(t % 0.5) / 0.05)
+    move = len(t) // 2 + 11
+
+    def made(shift, smoothing):
+        carrier, leader = (Audio(np.roll(np.stack([x, x], 1), shift, axis=0), SR) for x in (tone, hits))
+        return np.roll(vocode(carrier, leader, 100, smoothing).data, -shift, axis=0)
+
+    here, there = made(0, 0.004), made(move, 0.004)
+    assert np.abs(here - there).max() < 0.1 * np.sqrt(np.mean(here**2))
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_a_constant_passage_is_silent_and_not_amplified(method, drums):
+    flat = cut(prepare(Audio(np.full(2 * SR, 0.3), SR), "flat", timing="none"), CutSettings("hits"))
+    m = one([drums, flat], only("imprint", method=method, sound="passage"))
+    assert not m.tracks[1].any()
+    assert any("silent" in w for w in m.warnings)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_no_energy_that_is_too_low_to_hear_is_made(method, drums, tones):
+    x = one([drums, tones], only("imprint", method=method, sound="passage", bands=100)).mix[:, 0]
+    power, lines = np.abs(np.fft.rfft(x)) ** 2, np.fft.rfftfreq(len(x), 1 / SR)
+    assert power[lines < 15].sum() < 1e-3 * power.sum()
+
+
+def test_strikes_of_a_passage_ring_on_and_do_not_repeat_each_other():
+    """Two hits 0.2 seconds apart count as one strike, which rings over the second."""
+    data = np.zeros(4 * SR)
+    for start in (0.5, 0.7, 2.0, 3.0):
+        i = int(start * SR)
+        data[i:] += np.random.default_rng(i).normal(0, 0.3, len(data) - i) * np.exp(
+            -np.arange(len(data) - i) / (0.06 * SR))
+    metal = cut(prepare(Audio(data, SR), "metal", timing="none"), CutSettings("hits"))
+    settings = only("imprint", method="hits", sound="passage", decay=0.8)
+    recording = prepare_recordings([metal, metal], settings)[1]
+    rings = _strikes(recording, [], settings.imprint, Memo())
+    starts = [p.start / SR for p in metal.pieces]
+    assert sum(abs(s - 0.5) < 0.03 or abs(s - 0.7) < 0.03 for s in starts) == 2
+    assert max(len(r) for r in rings) == round(0.8 * SR)
+    assert len(rings) == 3
+    # It stops where an excluded piece begins.
+    recording.settings.excluded = (next(i for i, s in enumerate(starts) if abs(s - 0.7) < 0.03),)
+    recording.allowed = [i for i in recording.allowed if i not in recording.settings.excluded]
+    first = _strikes(recording, [], settings.imprint, Memo())[0]
+    assert len(first) == pytest.approx(0.2 * SR, abs=0.03 * SR)
+
+
+def test_only_controls_with_an_effect_can_change_in_steps():
+    settings = InteractionSettings()
+    apply_preset(settings, "imprint-bands")
+    settings.compare, settings.variations = "sweep", 2
+    for name, works in (("shift", True), ("length", True), ("decay", False), ("position", False)):
+        settings.sweep = f"imprint.{name}"
+        if works:
+            settings.validate()
+        else:
+            with pytest.raises(ValueError, match="no effect"):
+                settings.validate()
+    settings.imprint.find = False
+    settings.sweep = "imprint.position"
+    settings.validate()

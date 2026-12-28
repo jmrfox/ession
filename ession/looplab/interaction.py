@@ -338,6 +338,12 @@ class InteractionSettings:
             )
         if group in self.GROUPS and not getattr(self, group).on:
             raise ValueError(f"Switch the interaction {group!r} on to change {name} in steps.")
+        if group == "imprint" and not self.imprint.has_effect(name.partition(".")[2]):
+            raise ValueError(
+                f"{name} has no effect with the present method and sound of the imprint, so all "
+                "variations would be equal. Its start and length only count for a passage, and the "
+                "start only if the passage is not found automatically."
+            )
         if isinstance(values[name], str) and self.options() is None:
             raise ValueError(f"{name!r} cannot change in steps.")
         for step in range(self.count()):

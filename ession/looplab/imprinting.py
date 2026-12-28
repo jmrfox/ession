@@ -137,6 +137,18 @@ class ImprintSettings:
         if abs(self.shift) >= self.bands:
             raise ValueError("imprint.shift must be smaller than the number of bands")
 
+    def has_effect(self, name: str) -> bool:
+        """Whether a control changes anything together with the other settings."""
+        if any(name in used for used in USES.values()):
+            return name in USES[self.method]
+        if name == "find":
+            return self.sound == "passage"
+        if name == "position":
+            return self.sound == "passage" and not self.find
+        if name == "length":  # automatic strikes come from the whole recording
+            return self.sound == "passage" and not (self.method == "hits" and self.find)
+        return True
+
 
 def _preset(label: str, help: str, **values) -> Preset:
     return Preset(label, help, rhythm__on=False, match__on=False, control__on=False,
