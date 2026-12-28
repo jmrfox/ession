@@ -4,7 +4,9 @@ Previous: [Song kits](21-song-kits.md) · [Index](README.md)
 
 ## The idea
 
-A piece of metal, an alarm bell or a string **rings**: after a hit it goes on sounding at certain frequencies. ession can measure these frequencies in a recording and play them like an instrument. A recording of a metal spring then becomes a drum kit, a bass line or a slow chord. Everything comes from your recordings: the frequencies are measured in one, and what strikes them is a recorded hit.
+A piece of metal, an alarm bell or a string **rings**: after a hit it goes on sounding at certain frequencies. ession can measure these frequencies in a recording and play them like an instrument. A recording of a metal spring then becomes a drum kit, a bass line or a slow chord. The frequencies are measured in a recording, and what strikes them is a recorded hit.
+
+**What does not come from a recording:** the ringing itself is calculated. It is a sum of fading sine waves (the simplest kind of wave) with the measured frequencies and starting positions. Their strengths and fading times start from the measured ones, but the settings change them: `decay` shortens long tones, and `brightness` makes high tones stronger and longer. The overtones that `roughness` adds, the notes of a bass line or a chord, and a rhythm from a pattern generator are calculated too. There is no invented noise, click or drum sound.
 
 ## Why a musician would use it
 
@@ -28,11 +30,11 @@ Many tones sound like metal and fit drums. A few tones give a clear note and fit
 | Method | What you hear |
 | --- | --- |
 | `drums(rhythm)` | A pattern on a low, a middle and a high sound of the instrument. |
-| `bass(rhythm)` | A line of low notes. Each note ends where the next one starts. |
-| `chords(length)` | Slow chords that fade into each other. With `changes=1` it is a drone. |
+| `bass(rhythm)` | A line of low notes. Each note ends where the next one starts. At least half of the energy lies below 200 hertz. |
+| `chords(length)` | Slow chords that fade into each other. With `changes=1` it is a drone. They are kept sounding by the ringing part of the recording, or by a loop given as `leader`. |
 | `driven(loop)` | Everything in another loop strikes the instrument. |
 
-A `Rhythm` says when the notes start. `Rhythm.from_loop(loop)` takes the times of the hits in a loop that leads, and these hits also strike the instrument. **Limitation:** the loop needs at least 4 clear hits, or an error says that it cannot lead. `Rhythm.from_pattern(step, bars, rate, seed, style)` uses the pattern generators, with the styles `breakbeat`, `techno` and `euclid` ([Euclidean rhythms](04-euclidean-rhythms.md)). The start of a sound of the instrument itself is then the striker. `thinned(0.5)` keeps the stronger half of the notes.
+A `Rhythm` says when the notes start. `Rhythm.from_loop(loop)` takes the times of the hits in a loop that leads, to about 2 milliseconds, and these hits also strike the instrument. **Limitation:** the loop needs at least 4 clear hits, or an error says that it cannot lead. `Rhythm.from_pattern(step, bars, rate, seed, style)` uses the pattern generators, with the styles `breakbeat`, `techno` and `euclid` ([Euclidean rhythms](04-euclidean-rhythms.md)). The start of a sound of the instrument itself is then the striker. `thinned(0.5)` keeps the stronger half of the notes.
 
 The notes of one instrument fit each other, but they are not tuned to a key that other sounds share.
 
@@ -42,7 +44,7 @@ The notes of one instrument fit each other, but they are not tuned to a key that
 | --- | --- |
 | `brightness` | How strong the sound is above 4000 hertz. |
 | `roughness` | How far the peaks of the wave are flattened. This is a gentle distortion, and 0 switches it off. |
-| `attack` | How much of the recorded hit is heard at the start of each note. For chords, how suddenly they start. |
+| `attack` | How much of the recorded hit is heard at the start of each note. Its balance of low and high is evened out, and in `drums` and `bass` a leader's hit is also roughened. For chords, how suddenly they start. |
 | `decay` | The longest time in seconds in which a tone fades by 60 decibels. |
 | `width` | How far neighbouring tones are spread to the left and right. |
 
@@ -68,7 +70,7 @@ instrument.bass(rhythm.thinned(0.5), Tone(roughness=0.9, decay=0.7), seed=2).wri
 instrument.chords(rhythm.length, seed=3).write("audio/docs/instrument_chords.wav")
 ```
 
-The same recording, settings and seed always give the same sound. The end of every result leads into its start.
+The same recording, settings and seed always give the same sound. Another seed gives other notes, and for `drums` and `driven` another measured place or pitch. The end of every result leads into its start.
 
 ## The mathematics
 
@@ -98,11 +100,21 @@ Each sample $x$ is replaced by $\tanh(g x + 0.2) - \tanh(0.2)$. The function $\t
 
 ### Brightness
 
-In recorded metal, high tones usually fade first. Here the fading time of each mode is multiplied by $(f / f_0)^{0.8b}$, where $f_0$ is the strongest mode and $b$ is `brightness`, and then limited to `decay`. High tones therefore last longer than in the recording. Finally the range above 4000 hertz is raised or lowered until its energy lies $42 - 36b$ decibels below the whole. **Limitation:** it is raised by at most 12 decibels, so a very dull recording stays a little duller than the setting asks for. The recorded attacks are added after this step and change the balance a little.
+In recorded metal, high tones usually fade first. Here the fading time of each mode is multiplied by $(f / f_0)^{0.8b}$, where $f_0$ is the strongest mode and $b$ is `brightness`, and then limited to `decay`. High tones therefore last longer than in the recording. Finally the range above 4000 hertz is raised or lowered until its energy lies $42 - 36b$ decibels below the whole. **Limitation:** it is raised by at most 12 decibels, so a very dull recording stays a little duller than the setting asks for. The steps after this one change the balance a little.
+
+### The last steps
+
+These steps follow in this order:
+
+1. **Single high tones.** Above 1500 hertz, the range is divided into twelfths of an octave. A part with more than 4 percent of the energy is lowered, by at most 26 decibels, because a long high tone soon becomes painful.
+2. **Both sides.** The left and the right side get the same energy.
+3. **Attacks.** The recorded attacks are added.
+4. **Low notes.** Only for a bass, the notes below about 180 hertz are added as they were before the roughness, until 60 percent of the energy lies below 200 hertz.
+5. **Level.** What lies below 30 hertz is lowered. The loudness becomes -16 LUFS (a unit of loudness that follows hearing), or less if the highest point of the wave would otherwise pass 87 percent of the possible range.
 
 ### Clear tones
 
-The spectrum shows the energy at each frequency. A clear tone is a narrow peak in it. `judge` examines up to 24 loud places for 0.7 seconds each. It adds up the energy of all lines that have more than 12 times the middle power of the lines around them, and divides it by the whole energy. For even noise, the chance that a line is so strong is about $2^{-12}$, or 1 in 4000. A tone must also be at the same frequency in both halves of the 0.7 seconds. This excludes gliding tones.
+The spectrum shows the energy at each frequency. A clear tone is a narrow peak in it. `judge` examines up to 36 places for 0.7 seconds each: 24 with the strongest hits, and the loudest ones of 12 equal stretches of the recording. The result is the middle value of the four clearest places. It adds up the energy of all lines that have more than 12 times the middle power of the lines around them, and divides it by the whole energy. Before this, the energy of each line is multiplied by its frequency, so that high tones and high noise count more. **Limitation:** a bell in strong hiss is therefore judged as unsuitable. For even noise, the chance that a line is so strong is about $2^{-12}$, or 1 in 4000. A tone must also be at the same frequency in both halves of the 0.7 seconds. This excludes gliding tones.
 
 ## In the code
 
