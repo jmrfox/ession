@@ -25,6 +25,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 
+from ession import compiled
 from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import listen
@@ -206,19 +207,26 @@ def _one_thread():
                 os.environ[name] = value
 
 
-def _leave_stopping() -> None:
-    """Ctrl+C reaches every process. Only the first one answers it, and then ends the others."""
+def _start_worker() -> None:
+    """Ctrl+C reaches every process. Only the first one answers it, and then ends the others.
+
+    Workers run side by side, so they must not write into the store of machine code.
+    """
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    compiled.only_read()
 
 
 class Crew:
     """Runs jobs in several processes. If a process dies, new ones go on."""
 
-    def __init__(self, workers: int) -> None:
+    def __init__(self, workers: int, progress: Progress | None = None) -> None:
         self.workers = workers or usual_workers()
+        self.progress = progress or _quiet
         self._pool: ProcessPoolExecutor | None = None
 
     def __enter__(self) -> Crew:
+        compiled.prepare(lambda: self.progress(
+            0.0, "Preparing the sound analysis (once after an installation, about a minute)"))
         return self
 
     def __exit__(self, *_) -> None:
@@ -234,11 +242,11 @@ class Crew:
             yield from ((i, work(job)) for i, job in enumerate(jobs))
             return
         left = dict(enumerate(jobs))
-        for _ in range(2):
+        for turn in range(2):
             if not left:
                 return
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(self.workers, initializer=_leave_stopping)
+                self._pool = self._pool or ProcessPoolExecutor(self.workers, initializer=_start_worker)
                 futures = {self._pool.submit(work, job): i for i, job in left.items()}
             try:
                 for future in as_completed(futures):
@@ -248,10 +256,12 @@ class Crew:
             except BrokenProcessPool:
                 self._pool.shutdown(wait=False, cancel_futures=True)
                 self._pool = None
+                if turn == 0:  # damaged machine code would stop every process again
+                    compiled.repair()
         # Something keeps stopping the processes. Alone, each job can only stop itself.
         for i, job in left.items():
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(1, initializer=_leave_stopping)
+                self._pool = self._pool or ProcessPoolExecutor(1, initializer=_start_worker)
             try:
                 result = self._pool.submit(work, job).result()
             except BrokenProcessPool:
@@ -313,7 +323,7 @@ def listen_to(places: Iterable[str | Path], settings: KitSettings | None = None,
     settings = settings or KitSettings()
     settings.validate()
     with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as work:
-        with Crew(settings.workers) as crew:
+        with Crew(settings.workers, progress) as crew:
             return _hear_places(crew, places, settings, Path(work), progress, 1.0)[:2]
 
 
@@ -350,7 +360,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
     began = time.time()
     with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
         work = Path(folder)
-        with Crew(s.workers) as crew:
+        with Crew(s.workers, progress) as crew:
             heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
             tempo, origin = listen.choose_tempo(heard, s.tempo)
             count = s.count(len(heard))
@@ -516,7 +526,7 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
     settings = KitSettings(stems=stems, workers=workers, seed=old["seed"])
     with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
         work = Path(folder)
-        with Crew(workers) as crew:
+        with Crew(workers, progress) as crew:
             jobs = [_HearJob(n, recordings[n]["path"], folder, old["rate"], [0], recordings[n]["kind"],
                              recordings[n]["start"], recordings[n]["timing"], recordings[n]["structure"]) for n in used]
             heard, skipped = _listen(crew, jobs, progress, 0.3)

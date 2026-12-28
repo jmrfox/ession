@@ -20,6 +20,8 @@ uv run scripts/song_kit.py my_sounds
 
 The project goes into `audio/kits/my_sounds/`. ession does not start Audacity. You open the file yourself. An earlier project is never replaced: a new one gets a number at the end of its name.
 
+**The first run takes about a minute longer.** The package librosa, which measures the recordings, then translates some of its functions into fast machine code and stores it for later runs. ession lets one process do this alone, because several processes at once can damage the stored files. If they are damaged anyway, ession notices it, empties them and fills them again. If that does not help, it stops and shows the command that installs the packages again.
+
 ession reads WAV, FLAC, MP3, OGG and AIFF files. It takes the files directly in the folder, not those in folders inside it. A file that cannot be read is named and skipped. **Limitation:** `.m4a` files are among these, because no library of the project can read them. Convert them to WAV or FLAC first.
 
 The result depends on a **seed**, the number from which all random choices start. The same files, settings and seed give the same set. Another seed gives another set:
