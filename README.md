@@ -367,6 +367,14 @@ The automated tests live in `tests/` and use
 uv run pytest
 ```
 
+To finish sooner, give the test files to several terminals, for example
+`uv run pytest tests/test_kit.py` in one and
+`uv run pytest --ignore=tests/test_kit.py` in another. You may start them at
+the same moment, also directly after an installation. The first run then
+translates some functions of the package librosa into machine code and stores
+it, which takes about a minute, and the other runs wait for it. Without this
+order, runs that write at the same time can damage the stored files.
+
 Add `-v` to see each test's name. The tests check numbers, such as the pitch
 of a generated tone, the length of a rendered melody or the known first rows
 of a cellular automaton. They cannot tell whether something sounds good, so
