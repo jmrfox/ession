@@ -94,6 +94,12 @@ class TreatSettings:
     """0 keeps the loudness of each piece; 1 makes all equally loud."""
     fit: str = "whole"
     """What happens if a piece and its slot differ in length (:data:`FITS`)."""
+    choke: float = 0.0
+    """How much a piece is shortened when the next one of its track starts:
+    0 lets it ring, 1 stops it (:func:`choked`)."""
+    harshness: float = 0.0
+    """Of the whole track: -1 is softest, 0 changes nothing, 1 is harshest
+    (:func:`ession.looplab.mixing.set_harshness`)."""
     move_chance: float = 0.0
     """Chance that a note moves within the key."""
     move_range: int = 2
@@ -115,9 +121,11 @@ class TreatSettings:
             if not EFFECTS[name].low <= value <= EFFECTS[name].high:
                 e = EFFECTS[name]
                 raise ValueError(f"The amount of {name} must be between {e.low} and {e.high}")
-        for name in ("even_loudness", "move_chance"):
+        for name in ("even_loudness", "move_chance", "choke"):
             if not 0 <= getattr(self, name) <= 1:
                 raise ValueError(f"treat.{name} must be between 0 and 1")
+        if not -1 <= self.harshness <= 1:
+            raise ValueError("treat.harshness must be between -1 and 1")
         if not -48 <= self.transpose <= 48:
             raise ValueError("treat.transpose must be between -48 and 48 semitones")
         if not 0 <= self.move_range <= 14:
@@ -128,6 +136,22 @@ class TreatSettings:
         ):
             if getattr(self, name) not in options:
                 raise ValueError(f"treat.{name} must be one of {tuple(options)}")
+
+
+def choked(sound: np.ndarray, start: int, choke: float, edge: int) -> np.ndarray:
+    """Shorten a sound, because the next one starts at sample ``start``.
+
+    What rings on after that fades out. At a choke of 0.5 it fades over its
+    whole rest, at 0.75 over a third of it, and at 1 within ``edge`` samples.
+    Below 0.5 the fade is so slow that the end is only quieter.
+    """
+    rest = len(sound) - start
+    if choke <= 0 or rest <= 0:
+        return sound
+    fade = max(rest * (1 - choke) / choke, edge)
+    out = sound[: start + min(rest, int(np.ceil(fade)))].copy()
+    out[start:] *= (1 - np.arange(len(out) - start) / fade)[:, None]
+    return out
 
 
 def draw(settings: TreatSettings, seed: list[int]) -> dict[str, tuple[float, float]]:

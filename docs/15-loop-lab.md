@@ -16,6 +16,8 @@ You make three choices, and each is independent of the others:
 uv run scripts/loop_lab.py my_break.wav --preset hits
 ```
 
+Before all this, sound that is too low to be heard (below about 20 hertz, and a constant offset) is removed from the recording, because it misleads every measurement. [Page 18](18-two-recordings.md#sound-that-is-too-low-to-be-heard) explains this.
+
 This page explains the mathematics of the choices. [Page 16](16-loop-lab-page.md) explains the same tool in the browser, where you can also hear single pieces and leave some out.
 
 ## Why a musician would use it
@@ -79,7 +81,7 @@ A sound that starts suddenly makes a click. Each piece is therefore faded in dur
 
 $$(1 - u) x + u x = x.$$
 
-So pieces in their original order give back the recording exactly. The tests check this. Grains have longer fades, set by **softness**.
+So pieces in their original order give back the recording exactly, as it is after the inaudible low energy was removed. The tests check this. Grains have longer fades, set by **softness**.
 
 ## The mathematics of ordering
 
@@ -114,6 +116,10 @@ A **phrase** of a few bars can repeat, with a chance that single events change a
 Each of twelve effects has a **chance** and an **amount**. The chance is the probability that a piece gets the effect, and it is 0 for all effects by default. Every effect has its own random numbers, so changing one chance does not change the others. The effects are pitch, reverse, stretch, quick repeats, distortion, coarser sound, metallic ringing, filter, echo, reverb, left-right position, and loudness.
 
 If a piece and its slot (the time until the next event) differ in length, you choose what happens: play the whole piece, stop it, stretch it, change its speed, or repeat it.
+
+### Less crowded, softer or harsher
+
+Three settings work on the whole loop and are off at first. `order.thin` leaves out a share of the hits, the weakest first. `treat.choke` stops a piece when the next one starts. `treat.harshness` makes the loop softer (down to −1) or harsher (up to 1) at the same loudness. If a loop has several patterns, each pattern is made harsher separately, so that they still add up to the loop. [Page 18](18-two-recordings.md#fewer-and-shorter-hits) gives the formulas.
 
 ### Moving notes within the key
 

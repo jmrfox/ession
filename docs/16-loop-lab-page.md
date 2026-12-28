@@ -43,6 +43,7 @@ The waveform follows the settings for cutting at once. **Limitation:** a new cut
 **What do you want to do?** fills in the controls for one of five uses. All controls stay editable. Controls that do not matter to the chosen method are hidden.
 
 - **How to cut** and **How to order** hold the main controls. The closed section **Beat grid of the recording** moves the grid, moves cuts from the grid to nearby hits, or moves other cuts onto the grid. Open **Repeats, timing and accents** for phrases, rests, swing and others.
+- **Less crowded, softer or harsher** holds three controls that do nothing at first. The first leaves out the weakest hits. The second stops a piece when the next one starts. The third makes the whole loop harsher or softer at the same loudness. It cannot undo distortion that is already in the recording.
 - **What to do to each piece** does nothing until you raise a chance. For example, a chance of 0.2 for **Reverse** plays about one fifth of the pieces backwards. The move of all pieces by semitones and the evening of loudness are also here, and are also off by default.
 - **Move notes within the key** is for bass lines. The page says how many pieces have no clear pitch. Those are never moved.
 - **Loop** holds the number of variations, the length, the project tempo and the seed. The **project tempo** is the tempo of the result. At 0 it is the source tempo, or 120 BPM if the recording has none. **What differs between the variations** lets you compare only the random choices, all ways to order, or an amount of change that rises from 0 to 1.
@@ -74,8 +75,8 @@ The second tab loads two recordings, A and B, side by side. Each has its own tim
 1. **Open A and B.** Check the timing that the page suggests for each.
 2. **Choose a starting point** under *How they act on each other*. It fills in the three boxes: **Rhythm**, **Matching** and **Loudness control**. Each can be switched on and off, and each has a direction that says which recording leads. The main controls are visible, and **More** opens the others.
 3. **Choose what to compare.** *The interactions* makes every combination of those that are switched on, up to eight. *One control, in steps* changes a single control from one value to another and keeps everything else equal. *Only the random choices* keeps the settings.
-4. **Set the project.** The project tempo, the bars and the sample rate are shared by all tracks. If one recording is much quieter, choose equal loudness, or change the volume of a track.
-5. **Make variations and listen.** Each variation has three players: the mix and one new track for each recording. A line below says what happened, for example how many pieces were replaced.
+4. **Set the project.** The project tempo, the bars and the sample rate are shared by all tracks. If one recording is much quieter, choose equal loudness, or change the volume of a track. If one track covers the other, **Make room** lets you hear both in the mix. It is only for listening: the separate tracks and the Audacity project are not changed, so they do not add up to this mix.
+5. **Make variations and listen.** Each variation has three players: the mix and one new track for each recording. A line below says what happened, for example how many pieces were replaced and how audible each track is.
 
 Favourites are marked and saved as on the first tab. Each tab has its own list. A saved folder holds the mix, both tracks, `loops.json` and `index.html`, and every file names the credits of both recordings. **Limitation:** the page takes two recordings. For three to eight, use the [command line](18-two-recordings.md).
 

@@ -9,8 +9,9 @@ Terms used here:
   pieces only sees piece sets, so a rhythm can later come from one set
   and the sounds from another.
 
-Nothing is filtered, shortened or added here. A piece contains exactly
-what the recording contains between its cut points. Only its edges are
+Sound that is too low to be heard is removed first (below about 20 hertz,
+and a constant offset). Nothing else is filtered, shortened or added here. A
+piece contains exactly what the recording then contains between its cut points. Only its edges are
 faded, because a sound that starts or stops suddenly makes a click. The
 fade in uses the 2 milliseconds *before* the piece, so the attack of a
 hit is not touched. The fade out uses the last 2 milliseconds of the
@@ -35,6 +36,8 @@ from ession.looplab.analysis import (
     MIN_SOURCE_SECONDS,
     estimate_tempo,
     resample,
+    rumble_note,
+    without_rumble,
 )
 from ession.looplab.analysis import HOP as TEMPO_HOP
 from ession.looplab.tempo import (
@@ -355,13 +358,14 @@ def prepare(
     if start < 0 or start >= end:
         raise ValueError("The part to use must start at 0 or later, and before its end.")
     rate = audio.sample_rate
+    recorded, audio = audio, without_rumble(audio)
     part = Audio(audio.data[int(start * rate) : int(round(end * rate))], rate)
     part.metadata = dict(audio.metadata)
     if part.duration < MIN_SOURCE_SECONDS:
         raise ValueError(f"At least {MIN_SOURCE_SECONDS} seconds of sound are needed.")
     if np.max(np.abs(part.data)) < 1e-5:
         raise ValueError("The source is silent, so nothing can be made from it.")
-    notes = []
+    notes = rumble_note(recorded, audio)
     if rate < MIN_SAMPLE_RATE:
         notes.append(
             f"The source has only {rate} samples per second, so it was converted to "

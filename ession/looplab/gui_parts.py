@@ -245,6 +245,16 @@ def recipe_controls(start: dict, open_first: bool = True) -> dict[str, gr.compon
             slider("order.swing", "Swing", 0, 0.7, 0.05,
                    "How late every second sixteenth note is, as a share of its length. Nothing "
                    "changes if no piece starts there, for example with pieces of 2 sixteenths.")
+    with gr.Accordion("Less crowded, softer or harsher", open=False):
+        slider("order.thin", "Leave out weak hits", 0, 1, 0.05,
+               "The share of the hits of this track that is left out, the weakest first.")
+        slider("treat.choke", "Stop a piece when the next one starts", 0, 1, 0.05,
+               "0 lets every piece ring over the next ones, 1 stops it there. Values between "
+               "fade it out.")
+        slider("treat.harshness", "Harshness of the whole track", -1, 1, 0.05,
+               "Above 0 adds overtones, mostly between 1500 and 6000 hertz. Below 0 lowers the "
+               "harsh range. It cannot undo distortion that is already in the recording. The "
+               "loudness stays the same.")
     with gr.Accordion("What to do to each piece (nothing by default)", open=False):
         choice("treat.fit", "If a piece is longer or shorter than the time until the next one", FITS)
         slider("treat.transpose", "Move all pieces (semitones)", -48, 48, 1, "12 is one octave.")
@@ -546,7 +556,7 @@ def results_area() -> tuple[gr.State, gr.Markdown]:
         )
         mix = gr.Checkbox(
             False, label="Add the mix to the project, muted",
-            info="Only for comparison. The mix is the sum of the other tracks. "
+            info="Only for comparison. It is the sum of the other tracks, without Make room. "
             "This works only together with the choice on the left.",
         )
     report = gr.Markdown()

@@ -13,6 +13,7 @@ from test_slicer import bass_line, noise_bursts, one_shot
 
 from ession import Audio
 from ession.looplab import cli
+from ession.looplab.analysis import without_rumble
 from ession.looplab.cutting import CutSettings, at_rate, cut, prepare
 from ession.looplab.effects import envelope
 from ession.looplab.interaction import (
@@ -110,7 +111,8 @@ def test_a_drone_longer_than_the_loop_is_not_laid_over_itself(drums):
     track = one([drums, long], only("")).tracks[1][:, 0].astype(float)
     assert len(track) < len(t) / 2
     middle = slice(1000, len(track) - 1000)
-    heard, wanted = track[middle], source.data[: len(track)][middle].reshape(-1)
+    heard = track[middle]
+    wanted = long.material.audio.data[: len(track), 0][middle]
     assert np.corrcoef(heard, wanted)[0, 1] > 0.9999
     steps = np.abs(np.diff(np.concatenate([track, track[:1]])))
     assert steps[-1] <= steps[:-1].max()
@@ -155,6 +157,7 @@ def test_conversion_to_another_rate_keeps_pieces_and_loop_joins():
     other = at_rate(pieces, 48000)
     assert [p.start for p in other.pieces] == [0, 48000, 96000, 144000]
     wanted = 0.5 * np.sin(2 * np.pi * 110 * np.arange(4 * 48000) / 48000)
+    wanted = without_rumble(Audio(wanted, 48000)).data[:, 0]  # as every recording is loaded
     assert np.abs(other.material.audio.data[:, 0] - wanted).max() < 0.005  # also at the ends
     assert at_rate(pieces, SR) is pieces
 
