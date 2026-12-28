@@ -195,12 +195,19 @@ def stretched(x: np.ndarray, sr: int, times: float, semitones: float = 0.0) -> n
     """
     if times == 1.0 and semitones == 0.0:
         return x
-    return _stretch(x.astype(np.float32).tobytes(), x.shape[1], sr, times, semitones).copy()
+    x = x.astype(np.float32)
+    return _store().get(lambda: _stretch(x, sr, times, semitones), "stretched", x, sr, times, semitones).copy()
 
 
-@lru_cache(maxsize=256)
-def _stretch(sound: bytes, channels: int, sr: int, times: float, semitones: float) -> np.ndarray:
-    x = np.frombuffer(sound, np.float32).reshape(-1, channels)
+@lru_cache(maxsize=1)
+def _store():
+    """The stretched sounds that are kept, up to 200 megabytes."""
+    from ession.circular import Memo  # not at the top, because that module needs the loop lab
+
+    return Memo(200_000_000)
+
+
+def _stretch(x: np.ndarray, sr: int, times: float, semitones: float) -> np.ndarray:
     target = max(8, int(round(len(x) * times)))
     short = max(0, 4096 - len(x))
     y = pb.time_stretch(

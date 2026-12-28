@@ -26,7 +26,7 @@ from scipy import fft
 from ession.audio import Audio
 from ession.circular import filter_loop
 from ession.looplab.cutting import Material, find_hits
-from ession.looplab.mixing import set_harshness
+from ession.looplab.mixing import loudness, set_harshness
 
 if TYPE_CHECKING:
     from ession.kit.bench import Bench
@@ -41,6 +41,21 @@ other loops were usually about 10 away."""
 
 LARGEST_NEXT = 8.0
 """The same limit for the next bars of a structural recording, which are allowed to differ more."""
+
+LARGEST_JOIN = 7.5
+"""The last and the first bar may differ this much in loudness, in decibels, if next bars are used."""
+
+WORSE_JOIN = 3.0
+"""More is allowed if the join is at most this much worse than with the first half repeated."""
+
+WEAK = 10 ** (-4 / 10)
+"""Sound may be left out if its loudest moment has at most this share of the energy of the loudest one."""
+
+LONGEST = 12
+"""The longest silence that leaving out weak hits may make, in sixteenth notes."""
+
+LARGEST_LOSS = 10.0
+"""Decibels by which a filter may make a strong moment quieter."""
 
 FLOOR = 40.0
 """Decibels below the loudest place at which a sound counts as absent."""
@@ -64,15 +79,24 @@ class _Half:
         self.steps = len(data) // self.step
         self.edge = max(2, round(EDGE * rate))
         self._hits: list[tuple[int, float]] | None = None
+        self.width = round(0.06 * rate)
+        self.power = _power(data)
+        self.loudest = self.moments().max()
+
+    def moments(self, start: int = 0, end: int | None = None, power: np.ndarray | None = None) -> np.ndarray:
+        """The energy of 60 milliseconds, for places close together in a stretch of the half."""
+        end, power = len(self.data) if end is None else end, self.power if power is None else power
+        width = min(self.width, end - start)
+        at = np.append(np.arange(start, end - width, max(1, self.width // 6)), end - width)
+        return power[at + width] - power[at]
 
     @property
     def hits(self) -> list[tuple[int, float]]:
         """Where each hit starts, and how strong it is."""
         if self._hits is None:
             found = find_hits(Material(Audio(self.data, self.rate, 32), "", None, ""), 0.6, 50.0)
-            power = np.concatenate([[0.0], np.cumsum(np.mean(self.data**2, axis=1))])
-            width = round(0.06 * self.rate)
-            self._hits = [(int(at), float(power[min(at + width, len(self.data))] - power[at])) for at in found]
+            power = self.power
+            self._hits = [(int(at), float(power[min(at + self.width, len(self.data))] - power[at])) for at in found]
         return self._hits
 
     def part(self, start: int, length: int) -> np.ndarray:
@@ -89,8 +113,13 @@ class _Half:
         out[place] += (sound[:length] - out[place]) * weight[:, None]
 
 
+def _power(data: np.ndarray) -> np.ndarray:
+    """The energy up to each sample."""
+    return np.concatenate([[0.0], np.cumsum(np.mean(data**2, axis=1))])
+
+
 # Each change gets a half, a strength from 0 to 1 and random numbers, and gives
-# the changed half, or None if the sound does not have what it needs.
+# the changed half, or None if this cannot be done well, for example because the sound does not have what it needs.
 
 
 def _fill(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray | None:
@@ -109,7 +138,11 @@ def _fill(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray 
 
 
 def _thin(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray | None:
-    """Some weak hits are left out: those that have less than half the energy of the loud ones."""
+    """Some weak hits are left out: those that have less than half the energy of the loud ones.
+
+    Everything until the next hit becomes silent, so no moment until then
+    may be strong, for example a hit that was not found.
+    """
     hits = half.hits
     if len(hits) < 4:
         return None
@@ -118,9 +151,11 @@ def _thin(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray 
     ends = [at for at, _ in hits[1:]] + [len(half.data)]
     weak = [(at, end) for (at, power), end in zip(hits, ends) if power <= limit and at > half.step / 2]
     count = min(len(weak), max(1, round(0.4 * strength * len(hits))))
-    out = half.data.copy()
-    for i in rng.permutation(len(weak))[:count]:
-        at, end = weak[i]
+    out, silent = half.data.copy(), (0, 0)
+    for at, end in sorted(weak[i] for i in rng.permutation(len(weak))[:count]):
+        silent = (silent[0] if silent[1] == at else at, end)  # stretches that touch make one silence
+        if half.moments(at, end - half.edge).max() > WEAK * half.loudest or end - silent[0] > LONGEST * half.step:
+            return None
         at = max(0, at - half.edge)
         half.put(out, at, np.zeros((end - half.edge - at, 2)))
     return out
@@ -153,7 +188,11 @@ def _moved(half: _Half, other: np.ndarray, amount: float) -> np.ndarray:
 
 
 def _filter(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray | None:
-    """The high or the low part of the sound goes away and returns. A low sound keeps its low part."""
+    """The high or the low part of the sound goes away and returns. A low sound keeps its low part.
+
+    No strong moment may nearly disappear, which :func:`difference` does not
+    show if its energy lies in a few low bands.
+    """
     size = len(half.data)
     hz = fft.rfftfreq(size, 1 / half.rate)
     power = np.sum(np.abs(fft.rfft(half.data, axis=0)) ** 2, axis=1)
@@ -165,7 +204,10 @@ def _filter(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarra
     def gain(f):
         x = np.maximum(f, 1e-3) / corner
         return 1 / np.sqrt(1 + (x if upper else 1 / x) ** 6)
-    return _moved(half, filter_loop(half.data, half.rate, gain), 0.3 + 0.7 * strength)
+    out = _moved(half, filter_loop(half.data, half.rate, gain), 0.3 + 0.7 * strength)
+    before, after = half.moments(), half.moments(power=_power(out))
+    strong = before >= 0.5 * half.loudest
+    return out if np.all(after[strong] >= 10 ** (-LARGEST_LOSS / 10) * before[strong]) else None
 
 
 def _harshness(half: _Half, strength: float, rng: np.random.Generator) -> np.ndarray | None:
@@ -236,7 +278,7 @@ def develop(data: np.ndarray, values: dict, rate: int, bar: int, seed: int) -> t
         for strength in STRENGTHS:
             changed = CHANGES[name](half, strength, np.random.default_rng([seed, 9]))
             if changed is None:
-                break
+                continue
             size = difference(before, outline(changed, rate, bar))
             if SMALLEST <= size <= LARGEST:
                 early = values["early"] and name == "thin"
@@ -244,12 +286,19 @@ def develop(data: np.ndarray, values: dict, rate: int, bar: int, seed: int) -> t
     raise ValueError("no small change halfway can be heard")
 
 
+def _joins(data: np.ndarray, rate: int, bar: int) -> bool:
+    """Whether next bars lead back to the first bar without a much larger jump in loudness than half of them."""
+    first, middle, last = (loudness(data[at : at + bar], rate) for at in (0, len(data) // 2 - bar, len(data) - bar))
+    return abs(first - last) <= max(LARGEST_JOIN, abs(first - middle) + WORSE_JOIN)
+
+
 def make(bench: Bench, recipe: Recipe, render: Callable) -> tuple[dict[str, np.ndarray], dict[str, dict]]:
     """The tracks of a recipe, and for each one what changes halfway and by how much.
 
     ``render`` makes the tracks of a recipe. A structural recording that is heard
     alone and is long enough goes on in the second half, unless it only
-    repeats itself or becomes very different. All other sounds are rendered
+    repeats itself, becomes very different or ends much louder or quieter
+    than it starts. All other sounds are rendered
     for one half, because the pieces of a second recording would be chosen
     anew for every bar, which gives another loop.
     """
@@ -262,7 +311,7 @@ def make(bench: Bench, recipe: Recipe, render: Callable) -> tuple[dict[str, np.n
         tracks = render(bench, recipe)
         (data,) = tracks.values()
         decibels = difference(*(outline(x, bench.rate, bench.bar) for x in (data[:size], data[size:])))
-        if SMALLEST <= decibels <= LARGEST_NEXT:
+        if SMALLEST <= decibels <= LARGEST_NEXT and _joins(data, bench.rate, bench.bar):
             return tracks, {"": {"change": "goes on", "decibels": round(decibels, 2)}}
     out, told = {}, {}
     for name, data in render(bench, replace(recipe, bars=recipe.bars // 2)).items():

@@ -102,6 +102,39 @@ def test_a_structural_rhythm_keeps_its_strong_hits_in_place(change, seed):
         develop(sound, values("fill", ordered=True), RATE, BAR, seed)
 
 
+@pytest.mark.parametrize("strength", halfway.STRENGTHS)
+def test_no_loud_sound_is_left_out_with_a_weak_hit(strength):
+    sound = beat()
+    # From a weak hit on, a note slowly becomes as loud as the strong hits. No hit is found where it is loud.
+    size = 2 * STEP
+    swell = 0.8 * np.sin(np.pi * np.arange(size) / size) ** 4 * np.sin(2 * np.pi * 90 * np.arange(size) / RATE)
+    loud = slice(10 * STEP, 12 * STEP)
+    sound[loud] = 0.02 * sound[loud] + swell[:, None]
+    half = halfway._Half(sound, RATE, BAR)
+    for seed in range(20):
+        out = halfway._thin(half, strength, np.random.default_rng(seed))
+        assert out is None or np.sum(out[loud] ** 2) > 0.5 * np.sum(sound[loud] ** 2)
+
+
+def test_a_filter_does_not_remove_strong_hits():
+    # Deep hits under a brighter hiss: most of the bands stay as they are if the hits disappear.
+    rng = np.random.default_rng(0)
+    deep = np.sin(2 * np.pi * 60 * np.arange(4000) / RATE) * np.hanning(4000)
+    sound = np.repeat(0.12 * rng.standard_normal((LENGTH, 1)), 2, axis=1)
+    for step in range(0, 32, 4):
+        sound[step * STEP : step * STEP + 4000] += 0.5 * deep[:, None]
+    half = halfway._Half(sound, RATE, BAR)
+    made = 0
+    for seed in range(8):
+        for strength in halfway.STRENGTHS:
+            out = halfway._filter(half, strength, np.random.default_rng(seed))
+            for step in range(0, 32, 4):
+                place = slice(step * STEP, step * STEP + 4000)
+                assert out is None or np.sum(out[place] ** 2) > 0.09 * np.sum(sound[place] ** 2)
+            made += out is not None
+    assert made
+
+
 def test_weak_hits_can_come_in_halfway():
     sound = beat()
     out, made, _ = develop(sound, values("thin", early=True), RATE, BAR, 3)
@@ -111,8 +144,9 @@ def test_weak_hits_can_come_in_halfway():
 
 
 @pytest.mark.parametrize("long, second, expected, renders", [
-    (True, beat(1.3), "goes on", [4]), (True, beat(), "thin", [4, 2]), (True, drone(), "thin", [4, 2]), (False, None, "thin", [2]),
-], ids=["goes on", "repeats itself", "too different", "too short"])
+    (True, beat(1.3), "goes on", [4]), (True, beat(), "thin", [4, 2]), (True, drone(), "thin", [4, 2]),
+    (True, 0.35 * beat(1.3), "thin", [4, 2]), (False, None, "thin", [2]),
+], ids=["goes on", "repeats itself", "too different", "ends too quiet", "too short"])
 def test_a_long_structural_recording_goes_on(long, second, expected, renders):
     asked = []
 
