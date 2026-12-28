@@ -611,11 +611,38 @@ def two_recordings() -> None:
     save(fig, "two_recordings")
 
 
+def imprinting() -> None:
+    """Pictures of the frequencies of a leader, a follower and the imprint."""
+    t = np.arange(SR // 2) / SR
+    rng = np.random.default_rng(1)
+    kick = np.sin(2 * np.pi * 60 * t) * np.exp(-t / 0.08)
+    snare = rng.normal(0, 0.3, len(t)) * np.exp(-t / 0.05)
+    drums = Audio(np.concatenate([kick, snare, kick, snare]), SR)
+    long = np.arange(4 * SR) / SR
+    hum = sum(np.sin(2 * np.pi * f * long) for f in range(110, 8000, 220)) * 0.05
+    machine = Audio(hum + rng.normal(0, 0.02, len(long)), SR)
+    settings = InteractionSettings(variations=1, bars=1)
+    apply_preset(settings, "imprint-tone")
+    a = prepare(drums, "drums", tempo=120)
+    b = prepare(machine, "machine", timing="none")
+    sets = [cut(a, settings.recordings[0].cut), cut(b, settings.recordings[1].cut)]
+    imprint = make_interactions(sets, settings)[0].mix[:, 0]
+    fig, axes = plt.subplots(1, 3, figsize=(8.4, 2.8), sharey=True)
+    for ax, x, title in zip(axes, (drums.data[:, 0], machine.data[: 2 * SR, 0], imprint), (
+        "A, the leader: drums", "B, the follower: a machine", "The imprint of A on B",
+    )):
+        x = x / np.sqrt(np.mean(x**2)) * 0.1
+        ax.specgram(x, NFFT=1024, Fs=SR, noverlap=768, cmap=BLUES, vmin=-110, vmax=-45)
+        ax.set(title=title, xlabel="time (seconds)", ylim=(0, 8000))
+    axes[0].set_ylabel("frequency (hertz)")
+    save(fig, "imprinting")
+
+
 FIGURES = [
     clipping, waveforms, aliasing, euclidean, markov, tone_graph, lsystem,
     grain_cloud, random_walks, poisson, automata, automata_spectral,
     logistic, lorenz, entropy_arc, auto_kit, loop_lab,
-    two_recordings,
+    two_recordings, imprinting,
 ]
 
 

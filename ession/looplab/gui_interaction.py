@@ -12,6 +12,7 @@ import gradio as gr
 
 from ession.audio import Audio
 from ession.looplab import session
+from ession.looplab.gui_imprint import IMPRINT_SWEEPS, imprint_controls
 from ession.looplab.gui_parts import (
     SOURCE_QUEUE,
     check_open,
@@ -67,6 +68,7 @@ SWEEPS = {
     "control.release": ("Loudness control: release", 20, 1000),
     "control.mode": ("Loudness control: lower or raise", None, None),
     "control.direction": ("Loudness control: direction", None, None),
+    **IMPRINT_SWEEPS,
     "a.order.change": ("A: change of the order", 0, 1),
     "b.order.change": ("B: change of the order", 0, 1),
     "a.order.method": ("A: way to order", None, None),
@@ -78,7 +80,7 @@ Controls without values step through their options."""
 
 
 def _interaction_controls(start: dict) -> dict[str, gr.components.Component]:
-    """Draw the three interactions side by side."""
+    """Draw the interactions side by side."""
     made: dict[str, gr.components.Component] = {}
 
     def slider(name, label, low, high, step, info=None):
@@ -154,6 +156,7 @@ def _interaction_controls(start: dict) -> dict[str, gr.components.Component]:
                 slider("control.range", "Range (decibels)", 1, 60, 1,
                        "The control starts when the leader is this far below its loudest moment. "
                        "A larger range also reacts to quiet sounds.")
+        made |= imprint_controls(start, DIRECTIONS)
     return made
 
 
@@ -166,7 +169,7 @@ def _project_controls(start: dict) -> dict[str, gr.components.Component]:
             made["compare"] = gr.Dropdown(
                 [(text, key) for key, text in COMPARE.items()], value="interactions",
                 label="What differs between the variations",
-                info="With three interactions, every combination gives eight variations.",
+                info="Three interactions that are switched on give eight combinations, and four give sixteen.",
             )
             made["variations"] = gr.Slider(
                 1, 24, start["variations"], step=1, label="Variations",
@@ -227,7 +230,7 @@ def interaction_tab(work: Path, numbers: itertools.count) -> None:
 
     gr.Markdown(
         "Load two recordings, A and B. Each is cut and ordered with its own settings. Then they "
-        "act on each other in up to three ways. You get one new track for each recording, and the "
+        "act on each other in up to four ways. You get one new track for each recording, and the "
         "mix. In every interaction one recording **leads** and the other **follows**."
     )
     with gr.Row():
@@ -255,7 +258,7 @@ def interaction_tab(work: Path, numbers: itertools.count) -> None:
     gr.Markdown("## How they act on each other")
     preset = gr.Dropdown(
         [(p.label, name) for name, p in PRESETS_BETWEEN.items()], value="all",
-        label="Starting point", info="This fills in the three interactions. You can change everything.",
+        label="Starting point", info="This fills in all interactions. You can change everything.",
     )
     preset_help = gr.Markdown(PRESETS_BETWEEN["all"].help)
     between = _interaction_controls(start)

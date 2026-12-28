@@ -12,6 +12,10 @@ The **short-time spectrum** cuts a sound into short overlapping parts
 
 from __future__ import annotations
 
+import hashlib
+from collections import OrderedDict
+from collections.abc import Callable
+
 import numpy as np
 from scipy import fft
 
@@ -21,6 +25,38 @@ from ession.looplab.sounds import make_circular
 
 QUIET = 1e-9
 """Added before a division or a logarithm, so that silence gives no error."""
+
+
+class Memo:
+    """Keeps results that are needed again, so that they are computed once.
+
+    A result is found by its name, its settings and the *content* of the
+    sounds it was made from. When the store is larger than ``limit`` bytes,
+    the results that were not used for the longest time are dropped.
+    """
+
+    def __init__(self, limit: int = 600_000_000) -> None:
+        self.limit, self.size = limit, 0
+        self._kept: OrderedDict[tuple, tuple[object, int]] = OrderedDict()
+
+    def get(self, make: Callable[[], object], name: str, *inputs):
+        """The result of ``make()``, or the one that was kept for ``inputs``."""
+        key = (name, *(
+            (hashlib.blake2b(np.ascontiguousarray(x), digest_size=16).digest(), x.shape)
+            if isinstance(x, np.ndarray) else x for x in inputs
+        ))
+        if key in self._kept:
+            self._kept.move_to_end(key)
+            return self._kept[key][0]
+        result = make()
+        parts = result if isinstance(result, tuple) else (result,)
+        size = sum(x.nbytes for x in parts if isinstance(x, np.ndarray))
+        if size <= self.limit:
+            self._kept[key] = (result, size)
+            self.size += size
+            while self.size > self.limit:
+                self.size -= self._kept.popitem(last=False)[1][1]
+        return result
 
 
 def as_loop(
@@ -74,6 +110,23 @@ def _resized(spectrum: np.ndarray, length: int, total: int, times: int) -> np.nd
     return out
 
 
+def filter_loop(
+    data: np.ndarray, rate: int, gain: Callable[[np.ndarray], np.ndarray], reach: float = 0.5
+) -> np.ndarray:
+    """Change the strength of each frequency of a loop, given by ``gain`` (of hertz).
+
+    A Fourier transform is slow if the number of samples has a large prime
+    factor. The loop is therefore extended on both sides with its own
+    continuation, to a length that is fast, and cut back afterwards. ``reach``
+    is the time in seconds after which the filter has died away.
+    """
+    length, side = len(data), round(reach * rate)
+    size = fft.next_fast_len(length + 2 * side, real=True)
+    longer = np.take(data, np.arange(size) - side, axis=0, mode="wrap")
+    spectrum = fft.rfft(longer.T, axis=1) * gain(fft.rfftfreq(size, 1 / rate))
+    return fft.irfft(spectrum, size, axis=1).T[side : side + length]
+
+
 def without_rumble(audio: Audio, below: float = 25.0) -> Audio:
     """Remove a constant offset and everything too low to be heard.
 
@@ -81,9 +134,8 @@ def without_rumble(audio: Audio, below: float = 25.0) -> Audio:
     measurement of loudness or tone colour misleading, so it should be removed
     before a sound is used. The timing stays the same, and a loop stays a loop.
     """
-    lines = fft.rfftfreq(len(audio), 1 / audio.sample_rate)
-    keep = 1 / np.sqrt(1 + (below / np.maximum(lines, 1e-6)) ** 12)
-    data = fft.irfft(fft.rfft(audio.data, axis=0) * keep[:, None], len(audio), axis=0)
+    data = filter_loop(audio.data, audio.sample_rate, lambda hz: 1 / np.sqrt(
+        1 + (below / np.maximum(hz, 1e-6)) ** 12))
     out = Audio(data, audio.sample_rate, audio.bit_depth)
     out.metadata = dict(audio.metadata)
     return out
@@ -121,7 +173,11 @@ def _window(size: int) -> np.ndarray:
 def spectra(data: np.ndarray, size: int, hop: int) -> np.ndarray:
     """The short-time spectrum of a loop, as (channels, frames, frequencies)."""
     places = _frames(len(data), size, hop)
-    return np.stack([fft.rfft(channel[places] * _window(size), axis=1) for channel in data.T])
+    window = _window(size).astype(np.float32)
+    # Numbers with 32 bits are exact enough here and take half the time.
+    return np.stack([
+        fft.rfft(channel[places] * window, axis=1) for channel in data.T.astype(np.float32)
+    ])
 
 
 def from_spectra(spectrum: np.ndarray, length: int, size: int, hop: int) -> np.ndarray:
@@ -144,9 +200,9 @@ def smooth(values: np.ndarray, width: float) -> np.ndarray:
     if width <= 0:
         return values
     lines = fft.rfftfreq(len(values))
-    curve = np.exp(-2 * (np.pi * lines * width) ** 2)
-    shape = (-1,) + (1,) * (values.ndim - 1)
-    return fft.irfft(fft.rfft(values, axis=0) * curve.reshape(shape), len(values), axis=0)
+    curve = np.exp(-2 * (np.pi * lines * width) ** 2).astype(values.dtype)
+    spectrum = fft.rfft(values.T, axis=-1) * curve
+    return fft.irfft(spectrum, len(values), axis=-1).T
 
 
 def add_wrapped(loop: np.ndarray, sound: np.ndarray, start: int) -> None:
@@ -165,6 +221,8 @@ def convolve_loop(loop: np.ndarray, response: np.ndarray) -> np.ndarray:
     This is convolution. If the response is a recorded echo, the loop sounds
     as if it were played in the place of that echo.
     """
-    wrapped = np.zeros((len(loop), response.shape[1]))
-    add_wrapped(wrapped, response, 0)
-    return fft.irfft(fft.rfft(loop, axis=0) * fft.rfft(wrapped, axis=0), len(loop), axis=0)
+    size = fft.next_fast_len(len(loop) + len(response) - 1, real=True)
+    sound = fft.irfft(fft.rfft(loop.T, size, axis=1) * fft.rfft(response.T, size, axis=1), size, axis=1)
+    out = np.zeros((len(loop), response.shape[1]))
+    add_wrapped(out, sound.T[: len(loop) + len(response) - 1], 0)
+    return out

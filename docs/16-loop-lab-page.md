@@ -72,8 +72,8 @@ The easiest way is the project file described above. [Page 19](19-audacity-proje
 The second tab loads two recordings, A and B, side by side. Each has its own timing, waveform, pieces and settings, which work as described above. At first both stay as they are, cut at their hits. [Page 18](18-two-recordings.md) explains the mathematics.
 
 1. **Open A and B.** Check the timing that the page suggests for each.
-2. **Choose a starting point** under *How they act on each other*. It fills in the three boxes: **Rhythm**, **Matching** and **Loudness control**. Each can be switched on and off, and each has a direction that says which recording leads. The main controls are visible, and **More** opens the others.
-3. **Choose what to compare.** *The interactions* makes every combination of those that are switched on, up to eight. *One control, in steps* changes a single control from one value to another and keeps everything else equal. *Only the random choices* keeps the settings.
+2. **Choose a starting point** under *How they act on each other*. It fills in the four boxes: **Rhythm**, **Matching**, **Loudness control** and **Imprint** ([page 20](20-imprinting.md)). Each can be switched on and off, and each has a direction that says which recording leads. The main controls are visible, and **More** opens the others. The imprint shows only the controls that the chosen method uses.
+3. **Choose what to compare.** *The interactions* makes every combination of those that are switched on, up to sixteen. *One control, in steps* changes a single control from one value to another and keeps everything else equal. *Only the random choices* keeps the settings.
 4. **Set the project.** The project tempo, the bars and the sample rate are shared by all tracks. If one recording is much quieter, choose equal loudness, or change the volume of a track.
 5. **Make variations and listen.** Each variation has three players: the mix and one new track for each recording. A line below says what happened, for example how many pieces were replaced.
 

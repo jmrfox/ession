@@ -279,7 +279,10 @@ bottom of the page's settings. See [page 17](docs/17-auto-kit.md).
 The second tab of the page, and the option `--interact` of the command, load
 two recordings. Each is cut and ordered with its own settings. Then one can
 play the rhythm of the other, its pieces can be replaced by the most similar
-pieces of the other, and its loudness can lower or raise the other. The result
+pieces of the other, and its loudness can lower or raise the other. It can
+also be **imprinted** on the other: its rhythm and its changing tone colour
+then shape the sound of the other, for example an alarm that speaks with the
+tone colour of a breakbeat ([page 20](docs/20-imprinting.md)). The result
 is one new track for each recording and the mix, all with one tempo, one sample
 rate and exactly the same length:
 
@@ -287,7 +290,7 @@ rate and exactly the same length:
 uv run scripts/loop_lab.py --interact drums.wav machine.wav --compare interactions
 ```
 
-This makes every combination of the three interactions, so that you can compare
+This makes every combination of rhythm, matching and loudness control, so that you can compare
 them. `--sweep rhythm.share 0 1` changes one control in steps instead. A
 recording may have a steady tempo, a tempo that drifts, or none. The program
 suggests one of the three, and you decide. The suggestion can be wrong, above

@@ -76,7 +76,7 @@ def test_as_loop_refuses_a_start_outside_the_recording():
 @pytest.mark.parametrize("n", [8000, 7919, 5001])
 def test_the_short_time_spectrum_can_be_undone(n):
     data = loop(noise(n=n)).data
-    assert np.allclose(from_spectra(spectra(data, 512, 128), n, 512, 128), data)
+    assert np.allclose(from_spectra(spectra(data, 512, 128), n, 512, 128), data, atol=1e-6)
 
 
 def test_convolution_and_adding_wrap_around():

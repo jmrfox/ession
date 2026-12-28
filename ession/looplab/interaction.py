@@ -2,7 +2,7 @@
 
 Every recording is cut and ordered with its own settings, as in
 :mod:`ession.looplab.slicer`. This gives one list of events for each
-recording. Three interactions then change these lists or the sound:
+recording. Four interactions then change these lists or the sound:
 
 1. **Rhythm:** a recording plays its pieces at the times at which another
    recording plays.
@@ -10,8 +10,10 @@ recording. Three interactions then change these lists or the sound:
    pieces of another recording.
 3. **Loudness control:** the loudness of one track lowers or raises the
    volume of another track.
+4. **Imprint:** the rhythm and tone colour of one track shape the sound of
+   another. This one has its own module, :mod:`ession.looplab.imprinting`.
 
-In all three, one recording is the **leader** (it gives the times, the
+In all of them, one recording is the **leader** (it gives the times, the
 model to match, or the loudness), and another is the **follower** (it
 gives the sounds, or its volume is changed). Recordings are called A, B,
 C and so on, in the order in which they are given. A **direction** such as
@@ -33,8 +35,16 @@ import numpy as np
 from scipy import fft
 
 from ession.audio import Audio
+from ession.circular import Memo
 from ession.looplab.cutting import PieceSet, at_rate
 from ession.looplab.effects import envelope
+from ession.looplab.imprinting import (
+    IMPRINT_PRESETS,
+    METHODS,
+    SOUNDS,
+    ImprintSettings,
+    imprint_tracks,
+)
 from ession.looplab.ordering import ORDERS, RHYTHMS, Event, Grid, arrange, usable
 from ession.looplab.render import PEAK, step_samples
 from ession.looplab.slicer import (
@@ -73,6 +83,7 @@ COMPARE = {
 CHOICES = {
     "rhythm.direction": DIRECTIONS, "match.direction": DIRECTIONS, "control.direction": DIRECTIONS,
     "rhythm.pick": PICKS, "rhythm.choose": CHOOSES, "control.mode": MODES, "levels": LEVELS,
+    "imprint.direction": DIRECTIONS, "imprint.method": METHODS, "imprint.sound": SOUNDS,
     "order.method": ORDERS, "order.rhythm": RHYTHMS, "treat.fit": FITS,
 }
 """Controls with named options. The last three belong to a recording."""
@@ -225,6 +236,7 @@ class InteractionSettings:
     rhythm: RhythmSettings = field(default_factory=RhythmSettings)
     match: MatchSettings = field(default_factory=MatchSettings)
     control: ControlSettings = field(default_factory=ControlSettings)
+    imprint: ImprintSettings = field(default_factory=ImprintSettings)
     tempo: float | None = None
     """Project tempo in BPM: the one grid that all results share. None takes
     that of the first recording that has a tempo, or else 120."""
@@ -243,13 +255,13 @@ class InteractionSettings:
     sweep_to: float = 1.0
     seed: int = 0
 
-    GROUPS = ("rhythm", "match", "control")
+    GROUPS = ("rhythm", "match", "control", "imprint")
 
     def validate(self) -> None:
         count = len(self.recordings)
         if not 2 <= count <= len(LABELS):
             raise ValueError(f"Use 2 to {len(LABELS)} recordings.")
-        for part in (*self.recordings, self.rhythm, self.match, self.control):
+        for part in (*self.recordings, self.rhythm, self.match, self.control, self.imprint):
             part.validate()
         for name in self.GROUPS:
             pairs(getattr(self, name).direction, count)
@@ -384,7 +396,7 @@ class InteractionSettings:
 
 PRESETS_BETWEEN = {
     "all": Preset(
-        "All three together",
+        "Rhythm, matching and loudness control together",
         "B plays most of the rhythm of A, some pieces of A are replaced by similar pieces of B, "
         "and A lowers B while it is loud. Compare the interactions to hear what each one does.",
         rhythm__on=True, rhythm__share=0.75, match__on=True, control__on=True,
@@ -419,6 +431,7 @@ PRESETS_BETWEEN = {
         rhythm__on=True, rhythm__direction="ab,ba", rhythm__share=1.0, rhythm__follow=0.7,
         match__on=False, control__on=False,
     ),
+    **IMPRINT_PRESETS,
 }
 """Starting points. Every value can be changed afterwards."""
 
@@ -463,6 +476,7 @@ class Recording:
     strength: np.ndarray
     """Loudness of each piece in decibels: that of its loudest 50 milliseconds."""
     allowed: list[int]
+    index: int = 0
     scale: float = 1.0
     """Volume that makes the recordings equally loud, if that is wanted."""
 
@@ -517,7 +531,7 @@ def prepare_recordings(sets: list[PieceSet], settings: InteractionSettings) -> l
             pieces.measure_pitches()  # before the conversion, so that it is done only once
         pieces = at_rate(pieces, rate)
         allowed = usable(pieces, frozenset(own.excluded))
-        out.append(Recording(pieces, own, _strengths(pieces), allowed))
+        out.append(Recording(pieces, own, _strengths(pieces), allowed, len(out)))
     if settings.levels == "equal":
         level = [_loudness(r.pieces) for r in out]
         for r, own_level in zip(out, level):
@@ -764,7 +778,7 @@ class Interaction:
         return Audio(self.mix if track is None else self.tracks[track], self.sample_rate, 24)
 
 
-NAMES = {"rhythm": "rhythm", "match": "matching", "control": "loudness control"}
+NAMES = {"rhythm": "rhythm", "match": "matching", "control": "loudness control", "imprint": "imprint"}
 
 
 def _own_seed(seed: int, recording: int) -> int:
@@ -774,9 +788,13 @@ def _own_seed(seed: int, recording: int) -> int:
 
 
 def render_interaction(
-    recordings: list[Recording], settings: InteractionSettings, tempo: float, bars: int, index: int = 0
+    recordings: list[Recording], settings: InteractionSettings, tempo: float, bars: int, index: int = 0,
+    memo: Memo | None = None,
 ) -> Interaction:
-    """Make variation ``index`` (from 0), before the volume is set."""
+    """Make variation ``index`` (from 0), before the volume is set.
+
+    ``memo`` keeps the analyses of the imprint for the next variation.
+    """
     s, draws, special = settings.variation(index)
     rate = recordings[0].pieces.material.sample_rate
     count = len(recordings)
@@ -818,12 +836,33 @@ def render_interaction(
             players[e.source].play(buffer, replace(e, gain=e.gain * recordings[e.source].scale), number)
 
     warnings = []
+    muted: set[int] = set()
+    leading = sound  # a muted track still controls the loudness of others
+    if s.imprint.on:
+        links = pairs(s.imprint.direction, count)
+        printed = imprint_tracks(sound, tracks, links, recordings, s.imprint, memo or Memo())
+        muted = printed.muted
+        leading = [old if i in muted else new for i, (old, new) in enumerate(zip(sound, printed.sound))]
+        sound = printed.sound
+        for f in sorted(printed.replaced):
+            changed = [
+                NAMES[name] for name, place in (("rhythm", 1), ("match", 0))
+                if getattr(s, name).on
+                and f in [link[place] for link in pairs(getattr(s, name).direction, count)]
+            ]
+            if changed:
+                warnings.append(
+                    f"Track {LABELS[f]} is made from a passage of its recording, so the "
+                    f"{' and '.join(changed)} of {LABELS[f]} cannot be heard. Use its track as the "
+                    "sound of the imprint to hear both."
+                )
+        tracks = [[] if i in printed.replaced else events for i, events in enumerate(tracks)]
     if s.control.on:
         gains = [np.ones(grid.length) for _ in range(count)]
         amounts: dict[int, np.ndarray] = {}
         for a, f in pairs(s.control.direction, count):
             if a not in amounts:
-                amounts[a] = control_amount(sound[a], rate, s.control)
+                amounts[a] = control_amount(leading[a], rate, s.control)
                 if not amounts[a].any():
                     result = (
                         "its loudness controls nothing" if s.control.mode == "duck"
@@ -840,11 +879,14 @@ def render_interaction(
         (x * 10 ** (r.settings.volume / 20)).astype(np.float32) for x, r in zip(sound, recordings)
     ]
     for i, x in enumerate(sound):
-        if not x.any():
-            warnings.append(f"Track {LABELS[i]} is silent: no event is left in it.")
+        if not x.any() and i not in muted:
+            why = "no event is left in it"
+            if s.imprint.on and i in [f for _, f in pairs(s.imprint.direction, count)]:
+                why = "the imprint has no sound, because one of its two sounds is silent"
+            warnings.append(f"Track {LABELS[i]} is silent: {why}.")
     active = s.active()
     style = " + ".join(NAMES[a] for a in active) or "no interaction"
-    text = _describe_result(s, tracks, count)
+    text = _describe_result(s, tracks, count, muted)
     if any(p.treated for p in players):
         text += f" {sum(p.treated for p in players)} events with effects."
     if special:
@@ -852,7 +894,8 @@ def render_interaction(
     return Interaction(index + 1, style, s, tempo, bars, rate, sound, tracks, text, warnings)
 
 
-def _describe_result(s: InteractionSettings, tracks: list[list[TrackEvent]], count: int) -> str:
+def _describe_result(s: InteractionSettings, tracks: list[list[TrackEvent]], count: int,
+                     muted: set[int] = frozenset()) -> str:
     def said(direction: str) -> str:
         return " and ".join(f"{LABELS[a]} leads {LABELS[b]}" for a, b in pairs(direction, count))
 
@@ -868,6 +911,10 @@ def _describe_result(s: InteractionSettings, tracks: list[list[TrackEvent]], cou
             f"{LABELS[a]} {what} {LABELS[b]}" for a, b in pairs(s.control.direction, count)
         )
         parts.append(f"Loudness control: {who} by up to {s.control.depth:g} decibels.")
+    if s.imprint.on:
+        parts.append(f"Imprint ({METHODS[s.imprint.method].lower()}): {said(s.imprint.direction)}.")
+        if muted:
+            parts.append(f"The own track of {' and '.join(LABELS[i] for i in sorted(muted))} is muted.")
     counts = ", ".join(f"{LABELS[i]} {len(events)}" for i, events in enumerate(tracks))
     return " ".join([*parts, f"Events: {counts}."])
 
@@ -885,7 +932,10 @@ def make_interactions(
     settings.validate()
     recordings = prepare_recordings(sets, settings)
     tempo, bars = result_tempo(sets, settings)[0], result_bars(sets, settings)
-    made = [render_interaction(recordings, settings, tempo, bars, i) for i in range(settings.count())]
+    memo = Memo()
+    made = [
+        render_interaction(recordings, settings, tempo, bars, i, memo) for i in range(settings.count())
+    ]
     peak = max(float(np.abs(x).max()) for m in made for x in [m.mix, *m.tracks])
     if peak > 0:
         for m in made:

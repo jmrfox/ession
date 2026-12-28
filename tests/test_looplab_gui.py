@@ -366,7 +366,7 @@ def test_every_interaction_setting_has_a_control(two):
     shared = [n for n in settings.values() if not n.startswith(("a.", "b."))]
     components = make.inputs[2 : 2 + len(shared)]
     assert all(c.label for c in components)
-    settings.compare = "sweep"
+    settings.compare, settings.imprint.on = "sweep", True
     for name, (_, low, high) in SWEEPS.items():
         settings.sweep = name
         settings.sweep_from, settings.sweep_to = low or 0, high or 1
