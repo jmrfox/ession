@@ -150,8 +150,17 @@ def main(argv: list[str]) -> int:
         if not listing.is_file():
             raise ValueError(f"There is no file {listing}. Give a folder that the loop lab wrote.")
         summary = json.loads(listing.read_text(encoding="utf-8"))
-        chosen = choose(summary, args.choose)
-        path = save_project(args.folder, summary, chosen, args.out, args.mix, args.replace)
+        try:
+            chosen = choose(summary, args.choose)
+            path = save_project(args.folder, summary, chosen, args.out, args.mix, args.replace)
+        except (KeyError, TypeError, AttributeError) as err:
+            raise ValueError(
+                f"{listing} does not have the expected contents. Make the loops again with this "
+                f"version of the loop lab. (Problem: {err!r})"
+            ) from err
+    except json.JSONDecodeError as err:
+        log.error("%s is damaged and cannot be read: %s", listing, err)
+        return 2
     except FileExistsError as err:
         log.error("%s", err)
         log.error("--out gives another name, and --replace replaces an existing project.")
@@ -159,7 +168,7 @@ def main(argv: list[str]) -> int:
     except (ValueError, OSError, sf.LibsndfileError) as err:
         log.error("%s", err)
         return 2
-    if summary["settings"].get("format") == "mp3":
+    if summary.get("settings", {}).get("format") == "mp3":
         log.info("These are MP3 files. Their short silence at both ends is in the project too, so "
                  "the tracks do not loop cleanly. Use WAV or FLAC for a project.")
     log.info("Audacity project: %s", path.resolve())
