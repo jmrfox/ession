@@ -408,6 +408,7 @@ name = "ession"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "filelock" },
     { name = "gradio" },
     { name = "librosa" },
     { name = "matplotlib" },
@@ -424,6 +425,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "filelock", specifier = ">=3.20" },
     { name = "gradio", specifier = ">=6.34.0" },
     { name = "librosa", specifier = ">=0.11.0" },
     { name = "matplotlib", specifier = ">=3.10.8" },

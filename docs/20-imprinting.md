@@ -1,6 +1,6 @@
 # 20. Imprinting one sound on another
 
-Previous: [Audacity projects](19-audacity-projects.md) · [Index](README.md)
+Previous: [Audacity projects](19-audacity-projects.md) · [Index](README.md) · Next: [Song kits](21-song-kits.md)
 
 ## The idea
 

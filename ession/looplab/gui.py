@@ -15,6 +15,7 @@ import argparse
 import itertools
 import logging
 import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -24,7 +25,9 @@ os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
 import gradio as gr
 
+from ession import compiled
 from ession.audio import Audio
+from ession.kit.gui import kit_tab
 from ession.looplab import session
 from ession.looplab.gui_interaction import interaction_tab
 from ession.looplab.gui_parts import (
@@ -226,6 +229,8 @@ def build_page(work: Path) -> gr.Blocks:
             _one_recording(work, numbers)
         with gr.Tab("Two recordings"):
             interaction_tab(work, numbers)
+        with gr.Tab("Song kit"):
+            kit_tab()
     return page
 
 
@@ -237,6 +242,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true", help="Do not open the browser")
     args = parser.parse_args(argv)
     logging.getLogger("asyncio").addFilter(_not_a_reset)
+    try:
+        compiled.prepare(lambda: print(
+            "Preparing the sound analysis (once after an installation, about a minute).", flush=True))
+    except compiled.StoreError as err:
+        print(err, file=sys.stderr)
+        return 2
     with tempfile.TemporaryDirectory(prefix="ession_loop_lab_", ignore_cleanup_errors=True) as name:
         work = Path(name).resolve()
         # Gradio keeps uploaded files here instead of in a lasting folder.
