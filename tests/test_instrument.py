@@ -188,10 +188,10 @@ def test_every_way_gives_a_repeatable_loop_with_a_sound_level(way, instrument, p
 
 
 def test_rounding_below_zero_does_not_damage_chords(instrument, monkeypatch):
-    """A running average of energies can end a little below 0. This happened with a real recording."""
+    """A running average of energies can end a little below 0. The whole result was then silent."""
     average = made.uniform_filter1d
     monkeypatch.setattr(made, "uniform_filter1d", lambda x, n: average(x, n) - 1.001 * average(x, n).min())
-    assert np.isfinite(instrument.chords(2 * BAR).data).all()
+    assert np.abs(instrument.chords(2 * BAR).data).max() > 0.05
 
 
 @pytest.mark.parametrize("way", ["chords", "driven"])
