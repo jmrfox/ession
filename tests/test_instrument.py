@@ -79,6 +79,13 @@ def test_the_clear_part_of_a_recording_is_found():
     assert judged.places[0] > 3.4
 
 
+def test_bells_between_many_loud_noises_are_found():
+    data = np.tile(np.r_[1.5 * noise(SR), bell(1.0).data[:, 0]], 30)
+    judged = judge(Audio(data, SR))
+    assert judged.suitable
+    assert all(place % 2 >= 1 for place in judged.places)
+
+
 def test_a_gliding_tone_is_less_clear_than_a_steady_one():
     t = np.arange(2 * SR) / SR
     glide = Audio(0.3 * np.sin(2 * np.pi * (300 * t + 400 * t**2)), SR)
@@ -113,7 +120,7 @@ def test_a_loop_that_leads_keeps_its_times_also_at_the_seam():
     assert len(rhythm.starts) == len(wanted)
     # A hit at the seam can be found a little before it, which is at the end of the loop.
     away = np.abs(rhythm.starts[:, None] - wanted)
-    assert np.minimum(away, 2 * BAR - away).min(axis=0).max() < 0.03 * SR
+    assert np.minimum(away, 2 * BAR - away).min(axis=0).max() <= 0.002 * SR
 
 
 def test_the_times_are_right_when_the_analysis_raises_the_sample_rate():
@@ -121,7 +128,14 @@ def test_the_times_are_right_when_the_analysis_raises_the_sample_rate():
     slow = Audio(loop.data, 6000)
     starts = Rhythm.from_loop(slow).starts
     wanted = np.array([b * BAR + s * STEP for b in range(2) for s in (4, 7, 12)])
-    assert np.abs(starts[:, None] - wanted).min(axis=0).max() < 0.05 * 6000
+    assert np.abs(starts[:, None] - wanted).min(axis=0).max() <= 0.003 * 6000
+
+
+def test_the_strike_of_an_instrument_starts_with_its_hit():
+    late = Audio(np.r_[np.zeros(round(0.511 * SR)), bell().data[:, 0]], SR)
+    for voice in Instrument.from_recording(late, SR).voices:
+        level = np.abs(voice.strike).max(axis=1)
+        assert np.argmax(level > 0.2 * level.max()) < 0.004 * SR
 
 
 def test_a_loop_without_hits_cannot_lead():
@@ -172,6 +186,49 @@ def test_the_seam_is_as_smooth_as_the_rest(way, instrument, pattern):
     assert bend <= np.abs(np.diff(out, n=2, axis=0)).max()
 
 
+def test_saturation_treats_the_loop_as_a_circle():
+    """Turning the loop and then saturating it is the same as the other way round."""
+    data = np.stack([noise(9001, 1), noise(9001, 2)], axis=1)
+    turned = np.roll(saturated(data, SR, 15, 9.0), 3000, axis=0)
+    assert np.allclose(saturated(np.roll(data, 3000, axis=0), SR, 15, 9.0), turned, atol=1e-5)
+
+
+@pytest.mark.parametrize("tones", [((440, 3.0),), ((310, 2.0), (823, 1.5), (1890, 1.2), (4210, 0.8))])
+def test_a_bass_is_low(tones, pattern):
+    made = Instrument.from_recording(bell(tones=tones), SR)
+    for tone in (None, Tone(brightness=0.75, roughness=0.95, attack=0.7)):
+        assert share_above(made.bass(pattern, tone, seed=2), 200) < 0.5
+
+
+def test_a_long_high_tone_does_not_cover_the_rest(pattern):
+    made = Instrument.from_recording(bell(tones=((300, 3.0), (3000, 3.0))), SR)
+    out = made.driven(drum_loop(), Tone(attack=0, roughness=0.2, decay=3.0))
+    power = (np.abs(np.fft.rfft(out.data, axis=0)) ** 2).sum(axis=1)
+    hz = np.fft.rfftfreq(len(out), 1 / SR)
+    assert power[abs(hz - 3000) < 60].sum() < 0.08 * power.sum()
+
+
+@pytest.mark.parametrize("way", WAYS)
+def test_both_sides_are_equally_loud_and_no_peak_is_too_high(way, instrument, pattern):
+    out = WAYS[way](instrument, pattern, seed=2).data
+    left, right = np.sqrt((out**2).mean(axis=0))
+    assert abs(20 * np.log10(left / right)) < 1.5
+    between = np.fft.irfft(np.fft.rfft(out, axis=0), 8 * len(out), axis=0) * 8
+    assert np.abs(between).max() < 1
+
+
+def test_chords_have_no_gaps_and_follow_the_seed():
+    """The pauses and the note of the recording must not decide how the chords sound."""
+    tone = bell(1.0, tones=((850, 0.6), (1700, 0.5))).data[:, 0]
+    made = Instrument.from_recording(Audio(np.r_[tone, np.zeros(2 * SR), tone], SR), SR)
+    outs = [made.chords(4 * SR, seed=seed).data for seed in range(4)]
+    for out in outs:
+        parts = np.sqrt((out.reshape(16, -1) ** 2).mean(axis=1))
+        assert parts.min() > 0.1 * parts.max()
+    likeness = np.corrcoef([out.ravel() for out in outs]) - np.eye(4)
+    assert np.abs(likeness).max() < 0.7
+
+
 def test_a_note_rings_over_the_seam(instrument):
     last = Rhythm(np.array([2 * BAR - 1000]), np.ones(1), np.zeros(1, int), 2 * BAR, SR)
     out = instrument.bass(last, Tone(decay=2.0, roughness=0, attack=0)).data
@@ -180,11 +237,11 @@ def test_a_note_rings_over_the_seam(instrument):
 
 @pytest.mark.parametrize("way", WAYS)
 def test_another_seed_or_leader_changes_the_result(way, instrument, pattern):
+    made = [WAYS[way](instrument, pattern, seed=s).data[:, 0] for s in (1, 5)]
     if way == "driven":
-        one, other = (instrument.driven(drum_loop(s)).data for s in ((0, 4, 8, 12), (0, 3, 6, 11)))
-    else:
-        one, other = (WAYS[way](instrument, pattern, seed=s).data for s in (1, 5))
-    assert abs(np.corrcoef(one[:, 0], other[:, 0])[0, 1]) < 0.95
+        made.append(instrument.driven(drum_loop((0, 3, 6, 11)), seed=1).data[:, 0])
+    for other in made[1:]:
+        assert abs(np.corrcoef(made[0], other)[0, 1]) < 0.8
 
 
 @pytest.mark.parametrize("way", ["drums", "bass", "driven"])

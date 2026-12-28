@@ -27,10 +27,10 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 from scipy import fft
-from scipy.ndimage import median_filter
+from scipy.ndimage import median_filter, uniform_filter1d
 
 from ession.audio import Audio
-from ession.circular import add_wrapped, as_loop, convolve_loop, filter_loop, smooth
+from ession.circular import add_wrapped, as_loop, convolve_loop, smooth
 from ession.generators.euclidean import bjorklund
 from ession.imprint import evened
 from ession.looplab.analysis import analyze, resample, without_rumble
@@ -46,7 +46,11 @@ CLEAR = 0.5
 
 USES = ("drums", "bass", "chords", "driven")
 LEVEL, PEAK = -16.0, 0.87
-"""The loudness of a result in LUFS, and the highest sample that is allowed."""
+"""The loudness of a result in LUFS, and the highest point of the wave that is allowed."""
+PIERCING = 0.04
+"""The largest share of the energy that a narrow range above 1500 hertz may have."""
+DEEP = 0.6
+"""The share of the energy that a bass line has below 200 hertz."""
 
 
 # ── Settings ─────────────────────────────────────────────────────
@@ -146,7 +150,8 @@ def _tones(part: np.ndarray, rate: int) -> tuple[float, float, float]:
 def judge(audio: Audio, most: int = 24) -> Judgement:
     """Measure whether a recording rings clearly, and what it is good for.
 
-    Up to ``most`` loud places are examined, and 0.7 seconds after each. A
+    Up to ``most`` places with strong hits are examined, half as many loud
+    places spread over the recording, and 0.7 seconds after each. A
     tone counts as clear if its line in the spectrum has at least 12 times the
     middle power of the lines around it. In noise this almost never happens.
     It also has to stay at its frequency.
@@ -160,12 +165,17 @@ def judge(audio: Audio, most: int = 24) -> Judgement:
     level = 10 * np.log10((mono[: len(mono) // block * block].reshape(-1, block) ** 2).mean(axis=1) + 1e-12)
     rise = np.maximum(level - np.r_[level[:1] - 20, level[:-1]], 0).clip(max=20)
     chosen: list[int] = []
-    for i in np.argsort(-(level + rise), kind="stable"):
-        enough = len(mono) - i * block >= 0.25 * rate
-        if enough and level[i] > level.max() - 25 and all(abs(i - j) >= 20 for j in chosen):
-            chosen.append(int(i))
-        if len(chosen) == most:
-            break
+    # The places with the strongest hits come first. Half as many more are the loudest of
+    # equal stretches, or many hits of noise would hide a bell that is struck between them.
+    strongest = np.argsort(-(level + rise), kind="stable")
+    stretches = [part[np.argmax(level[part])] for part in np.array_split(np.arange(len(level)), most // 2) if len(part)]
+    for order, wanted in ((strongest, most), (stretches, most + most // 2)):
+        for i in order:
+            if len(chosen) == wanted:
+                break
+            enough = len(mono) - i * block >= 0.25 * rate
+            if enough and level[i] > level.max() - 25 and all(abs(i - j) >= 20 for j in chosen):
+                chosen.append(int(i))
     sudden = sorted(chosen, key=lambda i: (-rise[i], -level[i]))[:4]
     hits = tuple(round(i * block / rate, 3) for i in sudden)
     found = []
@@ -195,6 +205,23 @@ def judge(audio: Audio, most: int = 24) -> Judgement:
                      {name: round(value, 3) for name, value in uses.items()}, places, hits)
 
 
+def _onset(data: np.ndarray, rate: int, first: int, last: int) -> int:
+    """The sample between ``first`` and ``last`` at which a sound starts most suddenly, to about a millisecond."""
+    step = max(1, round(0.0005 * rate))
+    # The difference of neighbouring samples shows the attack of a hit better than a deep hum.
+    change = np.diff(data[first : last + 8 * step], axis=0, prepend=data[first : first + 1])
+    count = len(change) // step
+    if count < 9:
+        return first
+    level = np.sqrt((change[: count * step] ** 2).reshape(count, -1).mean(axis=1))
+    level = np.log(level + 0.03 * level.max() + 1e-12)
+    # Four steps (2 milliseconds) after each moment are compared with the four before it.
+    sums = np.cumsum(np.r_[np.full(4, level[0]), level])
+    sums = np.r_[0, sums]
+    rise = (sums[8:] - 2 * sums[4:-4] + sums[:-8])[: max(1, (last - first) // step + 1)]
+    return first + int(np.argmax(rise)) * step
+
+
 # ── Rhythm ───────────────────────────────────────────────────────
 
 
@@ -216,7 +243,11 @@ class Rhythm:
 
     @classmethod
     def from_loop(cls, loop: Audio) -> Rhythm:
-        """The hits of a loop that leads. Their times and their order stay as they are."""
+        """The hits of a loop that leads. Their times and their order stay as they are.
+
+        The analysis finds a hit up to 0.05 seconds early. The exact start is
+        then searched after it, so that the notes start together with the hits.
+        """
         rate, length = loop.sample_rate, len(loop)
         side = min(length, round(0.5 * rate))
         # The loop continues on both sides, so that a hit at the seam is found too.
@@ -224,10 +255,14 @@ class Rhythm:
         found: list[tuple[int, float, int]] = []
         if np.abs(longer).max(initial=0) > 1e-5:
             heard = analyze(Audio(longer, rate, 32))
-            for hit in heard.hits:
-                # A low sample rate is raised for the analysis, so the times are converted back.
-                start = round(hit.start * rate / heard.sample_rate) - side
-                if 0 <= start < length:
+            # A low sample rate is raised for the analysis, so the times are converted back.
+            early = [round(hit.start * rate / heard.sample_rate) for hit in heard.hits]
+            for hit, first, after in zip(heard.hits, early, [*early[1:], len(longer)]):
+                last = min(first + round(0.05 * rate), after - round(0.01 * rate), len(longer) - 1)
+                start = _onset(longer, rate, max(0, first - round(0.005 * rate)), max(first, last)) - side
+                # A hit at the seam is found on both sides of it, and must be counted once.
+                again = found and start - found[0][0] > length - 0.005 * rate
+                if 0 <= start < length and not again:
                     found.append((start, hit.peak, ("low", "mid", "high").index(hit.band)))
         if not found:
             raise ValueError("Too few clear hits were found in the loop, so it cannot lead")
@@ -307,18 +342,19 @@ def saturated(data: np.ndarray, rate: int, decibels: float, lean: float = 0.0) -
     level = _rms(data)
     if level < 1e-9:
         return data
-    length, side = len(data), round(0.05 * rate)
-    size = fft.next_fast_len(length + 2 * side, real=True)
-    longer = np.take(data, np.arange(size) - side, axis=0, mode="wrap").T
-    hz = fft.rfftfreq(size, 1 / rate)
-    spectrum = fft.rfft(longer, axis=1) * (np.maximum(hz, 200) / 200) ** (lean / 6.02)
-    raised = fft.irfft(spectrum, 4 * size, axis=1) * 4
-    raised *= 0.3 * 10 ** (decibels / 20) / _rms(raised)
+    # The transform covers exactly the loop, so that the end leads into the start in every step.
+    # Numbers with 32 bits are exact enough here and take half the time.
+    length = len(data)
+    hz = fft.rfftfreq(length, 1 / rate).astype(np.float32)
+    spectrum = fft.rfft(data.T.astype(np.float32), axis=1) * (np.maximum(hz, 200) / 200) ** (lean / 6.02)
+    raised = fft.irfft(spectrum, 4 * length, axis=1) * 4
+    raised *= np.float32(0.3 * 10 ** (decibels / 20) / _rms(raised))
     # The small shift treats both halves of the wave differently, which also gives even overtones.
-    bent = fft.rfft(np.tanh(raised + 0.2) - np.tanh(0.2), axis=1)[:, : len(hz)] / 4
+    bent = fft.rfft(np.tanh(raised + np.float32(0.2)), axis=1)[:, : len(hz)] / 4
     bent[:, hz < 25] = 0
-    bent[:, -1] = 0
-    out = fft.irfft(bent, size, axis=1).T[side : side + length]
+    if length % 2 == 0:
+        bent[:, -1] = 0
+    out = fft.irfft(bent, length, axis=1).T.astype(float)
     return out * level / _rms(out)
 
 
@@ -354,35 +390,81 @@ def _shaped(modes: Modes, tone: Tone) -> Modes:
     return Modes(hz, decays, modes.amplitudes / size * leaning(top))
 
 
-def _share_above(data: np.ndarray, rate: int) -> float:
-    """The share of the energy above 4000 hertz."""
-    power = (np.abs(fft.rfft(data, axis=0)) ** 2).sum(axis=1)
-    return float(power[fft.rfftfreq(len(data), 1 / rate) > 4000].sum() / (power.sum() + 1e-30))
+def _power(spectrum: np.ndarray) -> np.ndarray:
+    """The energy at each frequency, in both channels together."""
+    return (np.abs(spectrum) ** 2).sum(axis=0) + 1e-30
 
 
-def _brightened(data: np.ndarray, rate: int, brightness: float) -> np.ndarray:
-    """Bring everything above about 4000 hertz to the wanted share. It is raised by at most 12 decibels."""
-    share, goal = _share_above(data, rate), _goal(brightness)
+def _brighter(power: np.ndarray, hz: np.ndarray, brightness: float) -> np.ndarray:
+    """The gain that brings everything above about 4000 hertz to the wanted share, at most 12 decibels."""
+    share, goal = power[hz > 4000].sum() / power.sum(), _goal(brightness)
     if not 0 < share < 1:
-        return data
+        return np.ones(len(hz))
     gain = np.clip(np.sqrt(goal / (1 - goal) * (1 - share) / share), 0.01, 4)
-    return filter_loop(data, rate, lambda f: gain ** (1 / (1 + (3500 / np.maximum(f, 1)) ** 6)), 0.05)
+    return gain ** (1 / (1 + (3500 / np.maximum(hz, 1)) ** 6))
+
+
+def _less_piercing(power: np.ndarray, hz: np.ndarray) -> np.ndarray:
+    """The gain that lowers single high tones, by at most 26 decibels.
+
+    Above 1500 hertz, no twelfth of an octave keeps more than :data:`PIERCING`
+    of the energy. A long tone there soon becomes painful.
+    """
+    used = np.flatnonzero(hz > 1500)
+    if not len(used):
+        return np.ones(len(hz))
+    band = (12 * np.log2(hz[used] / 1500)).astype(int)
+    energy, gain = np.bincount(band, power[used]), np.ones(band[-1] + 1)
+    rest = power.sum() - energy.sum()
+    for _ in range(20):  # each step lowers the whole energy a little, and with it the limit
+        now = energy * gain**2
+        gain = np.maximum(gain * np.minimum(1, np.sqrt(PIERCING * (rest + now.sum()) / np.maximum(now, 1e-30))), 0.05)
+    # A tone at the edge of a band also reaches into the next one.
+    gain = np.minimum(gain, np.minimum(np.r_[gain[1:], 1], np.r_[1, gain[:-1]]))
+    centres = 1500 * 2 ** ((np.arange(-1, len(gain) + 1) + 0.5) / 12)
+    return np.interp(hz, centres, np.r_[1, gain, 1])
+
+
+def _deeper(spectrum: np.ndarray, clean: np.ndarray, hz: np.ndarray) -> np.ndarray:
+    """The spectrum with as much of the low notes in ``clean`` that :data:`DEEP` of the energy is below 200 hertz.
+
+    The distortion of a bass moves much of its energy into the overtones, so
+    the notes themselves are added again, as they were before it.
+    """
+    # Equal on both sides, because one low note would otherwise pull the whole bass to its side.
+    clean = np.broadcast_to(clean.mean(axis=0), clean.shape) / (1 + (hz / 185) ** 12)
+    clean = clean * np.sqrt(_power(spectrum).sum() / _power(clean).sum())
+    if _power(spectrum)[hz < 200].sum() >= DEEP * _power(spectrum).sum():
+        return spectrum
+    # Both parts can partly cancel each other, so the amount is searched with the real sum.
+    low, high = 0.0, 8.0
+    for _ in range(8):
+        amount = (low + high) / 2
+        power = _power(spectrum + amount * clean)
+        low, high = (low, amount) if power[hz < 200].sum() >= DEEP * power.sum() else (amount, high)
+    return spectrum + high * clean
 
 
 def _less_bass(data: np.ndarray, rate: int) -> np.ndarray:
     """Lower everything below about 160 hertz, by at most 18 decibels, until it has a quarter of the energy."""
-    power = (np.abs(fft.rfft(data, axis=0)) ** 2).sum(axis=1)
-    share = power[fft.rfftfreq(len(data), 1 / rate) < 160].sum() / (power.sum() + 1e-30)
+    spectrum, hz = fft.rfft(data.T, axis=1), fft.rfftfreq(len(data), 1 / rate)
+    power = _power(spectrum)
+    share = power[hz < 160].sum() / power.sum()
     if share <= 0.25:
         return data
     gain = max(0.125, np.sqrt((1 - share) / (3 * share)))
-    return filter_loop(data, rate, lambda f: gain ** (1 / (1 + (f / 180) ** 6)), 0.2)
+    return fft.irfft(spectrum * gain ** (1 / (1 + (hz / 180) ** 6)), len(data), axis=1).T
 
 
-def _finished(data: np.ndarray, rate: int) -> np.ndarray:
-    """Without what is too low to be heard, and at the common loudness."""
-    data = filter_loop(data, rate, lambda f: 1 / np.sqrt(1 + (30 / np.maximum(f, 1e-3)) ** 8), 0.2)
-    level, peak = loudness(data, rate), np.abs(data).max()
+def _finished(spectrum: np.ndarray, hz: np.ndarray, length: int, rate: int) -> np.ndarray:
+    """The loop, without what is too low to be heard, and at the common loudness."""
+    spectrum = spectrum / np.sqrt(1 + (30 / np.maximum(hz, 1e-3)) ** 8)
+    if length % 2 == 0:
+        spectrum[:, -1] = spectrum[:, -1].real
+    # The wave can be higher between two samples than at them, so it is calculated at twice the rate.
+    fine = 2 * fft.irfft(spectrum, 2 * length, axis=1).T
+    data, peak = fine[::2].copy(), np.abs(fine).max()
+    level = loudness(data, rate)
     if peak < 1e-9 or not np.isfinite(level):
         return np.zeros_like(data)
     return data * min(10 ** ((LEVEL - level) / 20), PEAK / peak)
@@ -410,13 +492,19 @@ class _Note:
 
 def _play(notes: Sequence[_Note], length: int, fade: int) -> np.ndarray:
     """Add notes to a loop. Each one first gets the same typical level, and then its ``gain``."""
-    out = np.zeros((length, 2))
+    out, spectra = np.zeros((length, 2)), {}
     for note in notes:
         total = note.length + fade
-        strike, response = note.strike[:total], note.response[:total]
-        size = fft.next_fast_len(len(strike) + len(response), real=True)
-        sound = fft.irfft(
-            fft.rfft(strike.T, size, axis=1) * fft.rfft(response.T, size, axis=1), size, axis=1).T[:total]
+        key = id(note.response)
+        if key not in spectra:  # many notes share a response, so it is transformed only once
+            own = [n for n in notes if n.response is note.response]
+            response = note.response[: max(n.length for n in own) + fade]
+            size = fft.next_fast_len(max(len(n.strike) for n in own) + len(response), real=True)
+            spectra[key] = fft.rfft(response.T, size, axis=1), size, len(response)
+        spectrum, size, count = spectra[key]
+        strike = note.strike[:total]
+        sound = fft.irfft(fft.rfft(strike.T, size, axis=1) * spectrum, size, axis=1).T
+        sound = sound[: min(total, len(strike) + count)].copy()
         ramp = min(fade, len(sound))
         sound[-ramp:] *= np.cos(np.linspace(0, np.pi / 2, ramp))[:, None] ** 2
         add_wrapped(out, sound * note.gain / _rms(sound[: max(1, note.length)]), note.start)
@@ -469,7 +557,10 @@ class Instrument:
 
         made = []
         for number, place in enumerate(judgement.places[:voices]):
-            strike = part(judgement.hits[number % len(judgement.hits)], 0.12)
+            strike = part(judgement.hits[number % len(judgement.hits)], 0.15)
+            # The hit is known to 0.02 seconds. A note has to start exactly with it.
+            first = _onset(strike.data, rate, 0, round(0.025 * rate))
+            strike = Audio(strike.data[first : first + round(0.12 * rate)], rate, 32)
             made.append(Voice(find_modes(part(place, 1.5), 0.0, 1.5, 120, high=15000.0),
                               evened(strike, 0.8).data))
         return cls(made, audio, judgement, rate)
@@ -493,7 +584,7 @@ class Instrument:
         return out
 
     def _attacks(self, rhythm: Rhythm, strikes: Sequence[np.ndarray]) -> np.ndarray:
-        """The first 45 milliseconds of every strike, as they were recorded."""
+        """The first 45 milliseconds of every strike, without the ringing of the instrument."""
         out, rise = np.zeros((rhythm.length, 2)), max(2, round(0.001 * self.rate))
         for start, level, strike in zip(rhythm.starts, rhythm.levels, strikes):
             part = strike[: round(0.045 * self.rate)].copy()
@@ -504,18 +595,32 @@ class Instrument:
         limit = 2.5 * float(np.median(rhythm.levels))
         return np.tanh(out / limit) * limit
 
-    def _finish(self, ringing: np.ndarray, attacks: np.ndarray | None, tone: Tone) -> Audio:
-        """Roughness, brightness, the recorded attack and the level, in this order."""
+    def _finish(self, ringing: np.ndarray, attacks: np.ndarray | None, tone: Tone, deep: bool = False) -> Audio:
+        """Roughness, brightness, the recorded attack and the level, in this order. ``deep`` is for a bass."""
+        length, hz = len(ringing), fft.rfftfreq(len(ringing), 1 / self.rate)
+        clean = fft.rfft(ringing.T, axis=1) if deep else None
         if tone.roughness:
             ringing = saturated(ringing, self.rate, 24 * tone.roughness, 3.0)
-            for _ in range(2):  # low notes of a few tones need more than one step to become bright
-                if _share_above(ringing, self.rate) > 0.1 * _goal(tone.brightness):
-                    break
-                ringing = saturated(ringing, self.rate, 24 * tone.roughness, 9.0)
-        out = _brightened(ringing, self.rate, tone.brightness)
+        # All filters are gains on one spectrum of the whole loop, so none of them disturbs the seam.
+        spectrum = fft.rfft(ringing.T, axis=1)
+        for _ in range(2 if tone.roughness else 0):  # low notes of a few tones need more than one step to become bright
+            power = _power(spectrum)
+            if power[hz > 4000].sum() > 0.1 * _goal(tone.brightness) * power.sum():
+                break
+            ringing = saturated(ringing, self.rate, 24 * tone.roughness, 9.0)
+            spectrum = fft.rfft(ringing.T, axis=1)
+        spectrum *= _brighter(_power(spectrum), hz, tone.brightness)
+        spectrum *= _less_piercing(_power(spectrum), hz)
+        sides = np.sqrt((np.abs(spectrum) ** 2).sum(axis=1, keepdims=True)) + 1e-30
+        spectrum *= np.sqrt((sides**2).mean()) / sides  # both sides equally loud
         if attacks is not None and tone.attack:
-            out = out / _rms(out) + tone.attack * attacks / _rms(attacks)
-        return Audio(_finished(out, self.rate), self.rate, 32)
+            # The typical level follows from the spectrum. Its first line is the only one without a mirror image.
+            spectrum *= length / np.sqrt(_power(spectrum)[1:].sum())
+            # Few notes have a low average level. Without the limit their attacks would become far too loud.
+            spectrum += tone.attack * min(1 / _rms(attacks), 4.0) * fft.rfft(attacks.T, axis=1)
+        if deep:
+            spectrum = _deeper(spectrum, clean, hz)
+        return Audio(_finished(spectrum, hz, length, self.rate), self.rate, 32)
 
     def _check(self, rhythm: Rhythm) -> None:
         if rhythm.rate != self.rate:
@@ -562,6 +667,7 @@ class Instrument:
 
         The line is built around the instrument's own note, moved by whole octaves
         to between 41 and 82 hertz. It is not tuned to other sounds.
+        At least half of the energy lies below 200 hertz.
         """
         self._check(rhythm)
         tone, rng = tone or DEFAULTS["bass"], np.random.default_rng([seed, 3])
@@ -582,13 +688,34 @@ class Instrument:
                 responses[pitch] = modes.response(self.rate, width=tone.width)
             notes.append(_Note(int(start), int(length), responses[pitch], strike, 0.6 + 0.4 * level))
         ringing = _play(notes, rhythm.length, round(0.02 * self.rate))
-        return self._finish(ringing, self._attacks(rhythm, strikes), tone)
+        return self._finish(ringing, self._attacks(rhythm, strikes), tone, deep=True)
+
+    def _bow(self, place: float, length: int) -> Audio:
+        """A steady sound without a note of its own, from the recording where it rings.
+
+        Only the part before the next pause is used, and repeated. Its single
+        tones are then lowered to the strength of what lies between them.
+        Otherwise the note of the recording would be heard in every chord.
+        """
+        rate = self.recording.sample_rate
+        rest = self.recording.data[round(place * rate) :]
+        block = max(1, round(0.05 * rate))
+        level = np.sqrt((rest[: len(rest) // block * block] ** 2).reshape(len(rest) // block, -1).mean(axis=1))
+        quiet = np.flatnonzero(level < 0.03 * level[:10].max())
+        quiet = quiet[quiet >= 5]
+        if len(quiet):
+            rest = rest[: quiet[0] * block]
+        loop = as_loop(Audio(rest, rate, 32), length / self.rate, self.rate, fade=0.1)
+        spectrum = fft.rfft(evened(loop, 0.8).data.T, axis=1)
+        size = np.sqrt(uniform_filter1d(_power(spectrum), max(1, round(8 * length / self.rate))))
+        return Audio(fft.irfft(spectrum / (size + 0.001 * size.max()), length, axis=1).T, self.rate, 32)
 
     def chords(self, length: int, tone: Tone | None = None, seed: int = 0, changes: int = 4,
                leader: Audio | None = None) -> Audio:
         """Slow chords that fade into each other, in a loop of ``length`` samples.
 
-        ``changes`` is the number of chords. With 1 it is a drone. The chords
+        ``changes`` is the number of chords. With 1 it is a drone. They are built
+        on the instrument's own note, moved by up to 5 semitones. The chords
         are kept sounding by the instrument's own recording, or by the loop
         ``leader``, whose rhythm is then heard faintly in them.
         """
@@ -598,11 +725,11 @@ class Instrument:
             raise ValueError("The leader needs the length and the sample rate of the result")
         tone, rng = tone or DEFAULTS["chords"], np.random.default_rng([seed, 4])
         voice = self.voices[int(rng.integers(len(self.voices)))]
-        ground = _octaves(voice.modes.root, 82.4)
+        ground = _octaves(voice.modes.root, 82.4) * 2 ** (rng.uniform(-5, 5) / 12)
         moves = MOVES[int(rng.integers(len(MOVES)))]
         if leader is None:
             place = self.judgement.places[int(rng.integers(len(self.judgement.places)))]
-            leader = as_loop(self.recording, length / self.rate, self.rate, start=place, fade=0.1)
+            leader = self._bow(place, length)
         bow = evened(leader, 0.8).to_stereo().data
         level = np.sqrt(smooth((bow**2).mean(axis=1), 0.15 * self.rate).clip(0))
         bow = bow / (level + 0.05 * level.max() + 1e-12)[:, None]
@@ -631,7 +758,8 @@ class Instrument:
 
         Nothing is cut or moved, so the rhythm of ``leader`` stays. ``follow``
         from 0 to 1 is how far the loudness of the result moves as that of the
-        leader, because long tones would otherwise fill all pauses.
+        leader, because long tones would otherwise fill all pauses. ``seed``
+        chooses the measured place and moves its tones by up to 5 semitones.
         """
         if not 0 <= follow <= 1:
             raise ValueError(f"follow must be from 0 to 1, not {follow}")
@@ -642,7 +770,8 @@ class Instrument:
         exciter = evened(rhythm.leader, 0.8).data
         if tone.roughness:
             exciter = saturated(exciter, self.rate, 10 * tone.roughness)
-        ringing = convolve_loop(exciter, _shaped(voice.modes, tone).response(self.rate, width=tone.width))
+        modes = voice.modes.tuned(voice.modes.root * 2 ** (rng.uniform(-5, 5) / 12))
+        ringing = convolve_loop(exciter, _shaped(modes, tone).response(self.rate, width=tone.width))
         given, own = (np.sqrt(smooth((x**2).mean(axis=1), seconds * self.rate).clip(0))
                       for x, seconds in ((rhythm.leader.data, 0.006), (ringing, 0.02)))
         gain = ((given + 0.02 * given.max()) / (own + 0.05 * own.max() + 1e-12)) ** follow
