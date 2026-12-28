@@ -230,12 +230,12 @@ def _onset(data: np.ndarray, rate: int, first: int, last: int) -> int:
 def _strongest(levels: np.ndarray, count: int) -> np.ndarray:
     """The places of the ``count`` highest levels, in order.
 
-    Levels within 3 decibels of the lowest one that is kept count as nearly
+    Levels within 6 decibels of the lowest one that is kept count as nearly
     equal. They are divided into groups of neighbours, and the highest of each group is kept.
     """
     limit = np.sort(levels)[-count]
-    sure = np.flatnonzero(levels > 1.41 * limit)
-    near = np.flatnonzero((levels <= 1.41 * limit) & (levels >= limit / 1.41))
+    sure = np.flatnonzero(levels > 2 * limit)
+    near = np.flatnonzero((levels <= 2 * limit) & (levels >= limit / 2))
     groups = np.array_split(near, count - len(sure))
     return np.sort(np.r_[sure, [group[np.argmax(levels[group])] for group in groups]]).astype(int)
 
