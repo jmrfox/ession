@@ -3,7 +3,7 @@
 Terms used here:
 
 - **Material** is a recording that is ready to be cut: the chosen part
-  of the file, its tempo, and where its first beat lies.
+  of the file, its tempo if it has one, and where its first beat lies.
 - A **piece** is one stretch of the material between two cut points.
 - A **piece set** is all pieces of one material. The code that orders
   pieces only sees piece sets, so a rhythm can later come from one set
@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import re
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import librosa
 import numpy as np
@@ -37,6 +37,15 @@ from ession.looplab.analysis import (
     resample,
 )
 from ession.looplab.analysis import HOP as TEMPO_HOP
+from ession.looplab.tempo import (
+    BEAT_HOP,
+    MIN_HITS,
+    TIMINGS,
+    TempoJudgement,
+    judge,
+    smoothed,
+    track_beats,
+)
 from ession.looplab.pitch_track import PitchTrack, note_name, steady_pitch, track_pitch
 
 CUTS = {
@@ -70,7 +79,17 @@ class CutSettings:
     loudness_step: float = 6.0
     """loudness: change of level, in decibels, that makes a cut."""
     division: int = 2
-    """beats: length of a piece in sixteenth notes."""
+    """Distance of the lines of the beat grid in sixteenth notes: 16 is a
+    bar, 4 a beat, 2 half a beat and 1 a quarter of a beat."""
+    offset: float = 0.0
+    """Moves the beat grid of the recording, in milliseconds."""
+    snap: float = 0.0
+    """beats: how far a cut moves from its grid line to a nearby hit."""
+    snap_reach: float = 40.0
+    """beats: only hits this near to a line count, in milliseconds."""
+    enforce: float = 0.0
+    """hits, loudness, energy, notes, equal: how far each cut moves to the
+    nearest line of the beat grid. 1 puts all cuts exactly on the grid."""
     count: int = 16
     """energy, equal: number of pieces."""
     grain_ms: float = 120.0
@@ -87,12 +106,13 @@ class CutSettings:
     def validate(self) -> None:
         if self.method not in CUTS:
             raise ValueError(f"Unknown way to cut {self.method!r}; use one of {tuple(CUTS)}")
-        for name in ("sensitivity", "grain_scatter", "grain_softness"):
+        for name in ("sensitivity", "grain_scatter", "grain_softness", "snap", "enforce"):
             if not 0 <= getattr(self, name) <= 1:
                 raise ValueError(f"cut.{name} must be between 0 and 1")
         for name, low, high in (
             ("shortest", 5, 5000), ("loudness_step", 1, 60), ("division", 1, 64),
             ("count", 1, 256), ("grain_ms", 5, 2000), ("grain_count", 1, 512),
+            ("offset", -5000, 5000), ("snap_reach", 1, 500),
         ):
             if not low <= getattr(self, name) <= high:
                 raise ValueError(f"cut.{name} must be between {low} and {high}")
@@ -105,7 +125,11 @@ class Material:
     audio: Audio
     name: str
     tempo: float | None
+    """The source tempo. None means that the recording has no tempo. Then
+    nothing assumes a beat: it is not cut on a grid or changed in speed.
+    For loose timing it is the average of the tracked beats."""
     tempo_origin: str
+    """Where the tempo comes from, or why there is none."""
     first_beat: int = 0
     is_loop: bool = False
     """True if the material lasts a whole number of beats."""
@@ -114,6 +138,14 @@ class Material:
     joins: bool = False
     """True if it is a loop whose end leads smoothly into its start."""
     notes: list[str] = field(default_factory=list)
+    timing: str = "none"
+    """``steady``, ``loose`` or ``none`` (see :mod:`ession.looplab.tempo`)."""
+    beats: np.ndarray | None = None
+    """loose: the tracked beats in samples, from before the start of the
+    recording until after its end."""
+    judgement: TempoJudgement | None = None
+    """The estimated tempo and whether it can be trusted. None if there
+    are too few hits for an estimate."""
     _pitch: PitchTrack | None = None
     _bands: np.ndarray | None = None
 
@@ -124,6 +156,28 @@ class Material:
     @property
     def mono(self) -> np.ndarray:
         return self.audio.data.mean(axis=1)
+
+    def beat_of(self, samples):
+        """Places in the recording, counted in beats from the first beat."""
+        if self.beats is None:
+            return (np.asarray(samples) - self.first_beat) * self.tempo / (60.0 * self.sample_rate)
+        numbers = np.arange(len(self.beats), dtype=float)
+        zero = np.interp(self.first_beat, self.beats, numbers)
+        return np.interp(samples, self.beats, numbers) - zero
+
+    def grid_lines(self, sixteenths: float, offset: int = 0) -> np.ndarray:
+        """The lines of the beat grid in samples, ``sixteenths`` apart. One
+        lies on the first beat. ``offset`` moves all lines (in samples)."""
+        n = len(self.audio)
+        if self.beats is None:
+            width = 15.0 * self.sample_rate / self.tempo * sixteenths
+            return np.arange((self.first_beat + offset) % width, n, width)
+        numbers = np.arange(len(self.beats), dtype=float)
+        zero = np.interp(self.first_beat, self.beats, numbers)
+        every = sixteenths / 4.0
+        wanted = zero + every * np.arange(np.ceil(-zero / every), (numbers[-1] - zero) / every)
+        lines = np.interp(wanted, numbers, self.beats) + offset
+        return lines[(lines >= 0) & (lines < n)]
 
     @property
     def pitch(self) -> PitchTrack:
@@ -179,6 +233,11 @@ class PieceSet:
 
     def __len__(self) -> int:
         return len(self.pieces)
+
+    @property
+    def offset(self) -> int:
+        """How far the beat grid is moved, in samples."""
+        return int(round(self.settings.offset / 1000 * self.material.sample_rate))
 
     @property
     def fade(self) -> int:
@@ -267,16 +326,29 @@ def tempo_in_name(name: str) -> float | None:
 
 def prepare(
     audio: Audio, name: str = "", tempo: float | None = None,
-    start: float = 0.0, end: float | None = None,
+    start: float = 0.0, end: float | None = None, timing: str = "auto", tightness: float = 0.5,
 ) -> Material:
     """Take part of a recording (in seconds) and find its tempo and first beat.
 
-    ``tempo`` sets the tempo by hand. Otherwise the file name is used if
-    it states one, and an estimate from the hits if there are at least 4.
+    ``timing`` is one of these words:
+
+    - ``"steady"``: one exact tempo. It is ``tempo`` if that is given, else
+      the one in the file name, else the measured one.
+    - ``"loose"``: every beat is tracked on its own and may drift.
+      ``tightness`` (0 to 1) says how evenly their speed changes. The tempo, found
+      in the same way, is only the starting point.
+    - ``"none"``: there is no tempo, however many hits there are.
+    - ``"auto"``: steady if ``tempo`` is given or the file name has a tempo.
+      Else what :func:`ession.looplab.tempo.judge` suggests.
+
     Raises ``ValueError`` for a source that nothing can be made from.
     """
     if not np.all(np.isfinite(audio.data)):
         raise ValueError("The source is damaged: some samples are not numbers.")
+    if timing not in TIMINGS:
+        raise ValueError(f"The timing must be one of {tuple(TIMINGS)}, not {timing!r}")
+    if not 0 <= tightness <= 1:
+        raise ValueError("The tightness of the beats must be between 0 and 1")
     if tempo is not None and not 40 <= tempo <= 300:
         raise ValueError(f"The source tempo must be between 40 and 300 BPM, got {tempo:g}")
     end = min(end or audio.duration, audio.duration)
@@ -297,21 +369,20 @@ def prepare(
         )
         part = resample(part, 44100)
     part = part.to_stereo()
-    material = Material(part, name, tempo, "set by hand" if tempo else "none found", notes=notes)
+    material = Material(part, name, None, "no tempo", notes=notes)
     ordinary = np.percentile(np.abs(np.diff(part.data, axis=0)).max(axis=1), 99)
     material.abrupt = bool(np.abs(part.data[0]).max() > ordinary)
     hits = find_hits(material, 0.5, 60.0)
-    if tempo is None:
-        stated = tempo_in_name(name)
-        if stated:
-            material.tempo, material.tempo_origin = stated, "from the file name"
-        elif len(hits) >= 4:
-            envelope = librosa.onset.onset_strength(
-                y=material.mono, sr=part.sample_rate, hop_length=TEMPO_HOP
-            )
-            material.tempo = estimate_tempo(envelope, part.sample_rate, part.duration)
-            material.tempo_origin = "estimated, and may be wrong"
-    if material.tempo:
+    if len(hits) >= MIN_HITS:
+        envelope = librosa.onset.onset_strength(
+            y=material.mono, sr=part.sample_rate, hop_length=TEMPO_HOP
+        )
+        rough = estimate_tempo(envelope, part.sample_rate, part.duration)
+        material.judgement = judge(hits / part.sample_rate, rough)
+    _choose_tempo(material, timing, tempo)
+    if material.timing == "loose":
+        _follow_beats(material, hits, tightness)
+    elif material.tempo:
         period = 60.0 / material.tempo * part.sample_rate
         beats = len(part) / period
         material.is_loop = round(beats) >= 4 and abs(beats - round(beats)) < 0.02
@@ -325,6 +396,70 @@ def prepare(
         if not material.is_loop and start == 0 and len(hits):
             material.first_beat = int(hits[0])
     return material
+
+
+def _choose_tempo(material: Material, timing: str, typed: float | None) -> None:
+    """Set the timing and the source tempo, and say where the tempo comes
+    from (see :func:`prepare`)."""
+    found, stated = material.judgement, tempo_in_name(material.name)
+    if timing == "none":
+        material.tempo_origin = "no tempo, chosen by hand"
+        return
+    if timing == "auto":
+        timing = "steady" if typed or stated else found.timing if found else "none"
+        if timing == "none":
+            why = (
+                "its hits do not fall on a regular grid" if found
+                else f"it has fewer than {MIN_HITS} hits"
+            )
+            material.tempo_origin = f"no tempo, because {why}"
+            return
+    if typed:
+        material.tempo, material.tempo_origin = float(typed), "set by hand"
+    elif stated:
+        material.tempo, material.tempo_origin = stated, "from the file name"
+    elif found:
+        origin = "measured" if found.timing != "none" else "measured, but uncertain"
+        material.tempo, material.tempo_origin = found.tempo, origin
+    else:
+        raise ValueError(
+            f"{material.name or 'The recording'} has fewer than {MIN_HITS} hits, so its tempo "
+            "cannot be measured. Type a tempo or choose no tempo."
+        )
+    material.timing = timing
+
+
+def describe_timing(material: Material) -> str:
+    """The timing and the source tempo in a few words."""
+    m = material
+    return f"{m.timing}, {m.tempo:.2f} BPM ({m.tempo_origin})" if m.tempo else m.tempo_origin
+
+
+def _follow_beats(material: Material, hits: np.ndarray, tightness: float) -> None:
+    """Track the beats of a loose recording. The tempo becomes their average."""
+    rate, n = material.sample_rate, len(material.audio)
+    strength = librosa.onset.onset_strength(y=material.mono, sr=rate, hop_length=BEAT_HOP)
+    beats = track_beats(strength, rate / BEAT_HOP, material.tempo, tightness) * float(BEAT_HOP)
+    if len(beats) < 2:
+        raise ValueError(
+            "The recording is too short to track its beats. Choose steady or no tempo."
+        )
+    # A hit very near to a beat gives its exact place.
+    for i, beat in enumerate(beats):
+        if len(hits):
+            near = hits[np.argmin(np.abs(hits - beat))]
+            if abs(near - beat) < 0.035 * rate:
+                beats[i] = near
+    beats = smoothed(beats, tightness)
+    material.tempo = float(60.0 * rate * (len(beats) - 1) / (beats[-1] - beats[0]))
+    material.tempo_origin = f"the average of {len(beats)} tracked beats"
+    start = int(np.argmin(np.abs(beats - (hits[0] if len(hits) else 0))))
+    material.first_beat = int(beats[start])
+    # The first and last distances go on, to cover the whole recording.
+    first, last = np.diff(beats)[0], np.diff(beats)[-1]
+    early = np.arange(int(np.ceil(beats[0] / first)) + 1, 0, -1)
+    late = np.arange(1, int(np.ceil((n - beats[-1]) / last)) + 2)
+    material.beats = np.concatenate([beats[0] - early * first, beats, beats[-1] + late * last])
 
 
 # ── Finding cut points ──────────────────────────────────────────
@@ -474,6 +609,15 @@ def _note_points(material: Material, settings: CutSettings) -> list[int]:
     return [*hits, *(p for p in points if not np.any(np.abs(hits - p) < window))]
 
 
+def _pulled(points: np.ndarray, goals: np.ndarray, strength: float, reach: float = np.inf) -> np.ndarray:
+    """Move each point towards the nearest goal, if one is within reach."""
+    if len(goals) == 0 or len(points) == 0:
+        return points
+    nearest = goals[np.argmin(np.abs(points[:, None] - goals[None]), axis=1)]
+    gap = np.where(np.abs(nearest - points) <= reach, nearest - points, 0)
+    return np.unique(np.round(points + strength * gap).astype(int))
+
+
 def _boundaries(
     material: Material, settings: CutSettings, rng: np.random.Generator
 ) -> tuple[list[tuple[int, int]], list[str]]:
@@ -486,18 +630,24 @@ def _boundaries(
         anywhere = np.sort(rng.uniform(0, n - size, s.grain_count))
         starts = np.sort((1 - s.grain_scatter) * even + s.grain_scatter * anywhere)
         return [(int(a), int(a) + size) for a in starts], notes
+    if s.method == "beats" and material.tempo is None:
+        notes.append(
+            "This recording has no tempo, so it cannot be cut on a beat grid. It was cut at "
+            "its hits instead. Choose another way to cut, or give it a tempo."
+        )
+        s = replace(s, method="hits")
+    offset = int(round(s.offset / 1000 * sr))
     if s.method == "beats":
-        tempo = material.tempo or 120.0
-        if material.tempo is None:
-            notes.append(
-                "No tempo was found, so the beat grid uses 120 BPM. Set the source "
-                "tempo by hand if you know it."
-            )
-        width = 15.0 * sr / tempo * s.division
+        width = 15.0 * sr / material.tempo * s.division
         if width < 0.005 * sr:
             raise ValueError("The beat grid is too fine for this tempo.")
-        first = material.first_beat % width
-        points = np.round(np.arange(first, n - 0.5 * width, width)).astype(int)
+        lines = material.grid_lines(s.division, offset)
+        first = lines[0] if len(lines) else 0.0
+        points = np.round(lines[lines < n - 0.5 * width]).astype(int)
+        if s.snap and len(points):
+            hits = find_hits(material, s.sensitivity, 60.0)
+            reach = min(s.snap_reach / 1000 * sr, 0.45 * width)
+            points = _pulled(points, hits, s.snap, reach)
         # A sound shorter than half a piece has no grid point of its own.
         if first > 0.25 * width or len(points) == 0:
             points = np.concatenate([[0], points]).astype(int)
@@ -521,6 +671,13 @@ def _boundaries(
     else:
         points = find_hits(material, s.sensitivity, s.shortest)
     points = np.unique(points).astype(int)
+    if s.enforce and material.tempo is None:
+        notes.append("This recording has no tempo, so its cuts were not moved to a beat grid.")
+    elif s.enforce:
+        lines = np.round(material.grid_lines(s.division, offset)).astype(int)
+        # A cut at the very start stays, because there is nothing before it.
+        points = np.unique(np.append(points[points == 0], _pulled(points[points > 0], lines, s.enforce)))
+        points = _spaced(points, n, 0.005 * sr)
     if len(points) == 0 or points[0] > 0.02 * sr:
         points = np.concatenate([[0], points])  # what comes before the first cut
     elif s.method != "energy":
@@ -559,6 +716,20 @@ def _features(x: np.ndarray, sr: int, level_db: float, bank: np.ndarray) -> np.n
     ])
 
 
+def _described(material: Material, spans: list[tuple[int, int]]) -> list[Piece]:
+    """The pieces between the given samples, with their level and features."""
+    sr = material.sample_rate
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)  # empty bands at low rates
+        bank = librosa.filters.mel(sr=sr, n_fft=2048, n_mels=24, fmin=30.0)
+    pieces = []
+    for number, (a, b) in enumerate(spans):
+        x = material.audio.data[a:b]
+        level = 20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9)
+        pieces.append(Piece(number, a, b, float(level), _features(x, sr, level, bank)))
+    return pieces
+
+
 def cut(material: Material, settings: CutSettings | None = None, seed: int = 0) -> PieceSet:
     """Cut the material into pieces. ``seed`` only affects scattered grains."""
     settings = settings or CutSettings()
@@ -573,15 +744,7 @@ def cut(material: Material, settings: CutSettings | None = None, seed: int = 0) 
         spans = spans[:MAX_PIECES]
     if settings.whole and spans != [(0, len(material.audio))]:
         spans.append((0, len(material.audio)))
-    sr = material.sample_rate
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore", UserWarning)  # empty bands at low rates
-        bank = librosa.filters.mel(sr=sr, n_fft=2048, n_mels=24, fmin=30.0)
-    pieces = []
-    for number, (a, b) in enumerate(spans):
-        x = material.audio.data[a:b]
-        level = 20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9)
-        pieces.append(Piece(number, a, b, float(level), _features(x, sr, level, bank)))
+    pieces = _described(material, spans)
     if settings.whole and len(pieces) > 1:
         last = pieces[-1]
         last.extra = (last.start, last.end) == (0, len(material.audio))
@@ -593,6 +756,43 @@ def cut(material: Material, settings: CutSettings | None = None, seed: int = 0) 
         out.measure_pitches()
         out.notes.extend(pitch_remarks(out))
     return out
+
+
+def at_rate(pieces: PieceSet, rate: int) -> PieceSet:
+    """The same pieces at another sample rate, with the same numbers.
+
+    The recording is converted, the cut points move along, and the pieces
+    are measured again. Two recordings can only be mixed or compared at
+    one common rate.
+    """
+    old = pieces.material
+    if old.sample_rate == rate:
+        return pieces
+    ratio = rate / old.sample_rate
+    audio, pad = old.audio, 0
+    if old.joins:
+        # The converter needs what comes before the start and after the end.
+        # In a loop that is its other end, so the join stays clean.
+        whole = np.gcd(rate, old.sample_rate)
+        pad = old.sample_rate // whole * int(np.ceil(0.05 * whole))
+        data = np.pad(audio.data, ((pad, pad), (0, 0)), mode="wrap")
+        audio = Audio(data, old.sample_rate, audio.bit_depth)
+        audio.metadata = old.audio.metadata
+    audio = resample(audio, rate)
+    if pad:
+        start = round(pad * ratio)
+        audio.data = audio.data[start : start + round(len(old.audio) * ratio)]
+    material = replace(
+        old, audio=audio, first_beat=int(round(old.first_beat * ratio)),
+        beats=None if old.beats is None else old.beats * ratio, _pitch=None, _bands=None,
+    )
+    n = len(audio)
+    spans = [(round(p.start * ratio), min(n, round(p.end * ratio))) for p in pieces.pieces]
+    made = _described(material, spans)
+    for new, p in zip(made, pieces.pieces):
+        new.silent, new.extra = p.silent, p.extra
+        new.pitch, new.clarity = p.pitch, p.clarity
+    return replace(pieces, material=material, pieces=made)
 
 
 def pitch_remarks(pieces: PieceSet) -> list[str]:

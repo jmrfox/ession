@@ -260,7 +260,7 @@ program shows. Sound that runs past the end is wrapped around to the start, so
 loops repeat without a click. MP3 files are the exception, because they carry a
 short silence at both ends.
 
-Limitations: the tempo estimate can be wrong, most often by a factor of two, so
+Limitations: a measured tempo can be wrong, most often by a factor of two, so
 set it by hand if you know it. Soft hits in a dense recording are missed. Pitch
 detection fails for noise, drums and chords; the program says for how many
 pieces it failed, and never moves those within the key. The tests check numbers
@@ -273,6 +273,27 @@ kick, is still in development. It is a separate command, `uv run
 scripts/loop_lab.py --auto-kit my_sample.wav`, and a closed section at the
 bottom of the page's settings. See [page 17](docs/17-auto-kit.md).
 
+### Two recordings that act on each other
+
+The second tab of the page, and the option `--interact` of the command, load
+two recordings. Each is cut and ordered with its own settings. Then one can
+play the rhythm of the other, its pieces can be replaced by the most similar
+pieces of the other, and its loudness can lower or raise the other. The result
+is one new track for each recording and the mix, all with one tempo, one sample
+rate and exactly the same length:
+
+```sh
+uv run scripts/loop_lab.py --interact drums.wav machine.wav --compare interactions
+```
+
+This makes every combination of the three interactions, so that you can compare
+them. `--sweep rhythm.share 0 1` changes one control in steps instead. A
+recording may have a steady tempo, a tempo that drifts, or none. The program
+suggests one of the three, and you decide. The suggestion can be wrong, above
+all for blurred recordings. The command line accepts up to eight recordings.
+[Page 18 of the guide](docs/18-two-recordings.md) explains the controls and
+their mathematics.
+
 ### Example scripts in `scripts/`
 
 - `example_1.py` renders a repeated two-chord pattern.
@@ -280,7 +301,8 @@ bottom of the page's settings. See [page 17](docs/17-auto-kit.md).
 - `grain_cloud.py` turns a recording into a grain cloud (see above).
 - `melody_rhythm_example.py` writes Euclidean rhythm, L-system and tone
   graph examples (see above).
-- `loop_lab.py` cuts one sound file into pieces and makes new loops (see above).
+- `loop_lab.py` cuts one sound file into pieces and makes new loops, or lets
+  several act on each other (see above).
 - `loop_lab_gui.py` opens the loop lab as a page in the browser (see above).
 - `chop_audio.py`, `extract_dynamic_samples.py` and
   `generate_from_sample.py` work on an audio file you give them. Run any of

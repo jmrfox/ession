@@ -17,10 +17,13 @@ function stop() {
 }
 // Other players on the page stop the piece, and the piece stops them.
 document.addEventListener("play", stop, true);
+// So does a piece of another recording on the same page.
+document.addEventListener("piece-play", (event) => { if (event.detail !== element) stop(); });
 
 async function play(start, end, fade) {
   if (!buffer) return;
   document.querySelectorAll("audio").forEach((other) => other.pause());
+  document.dispatchEvent(new CustomEvent("piece-play", { detail: element }));
   stop();
   await context.resume();
   const node = context.createBufferSource(), volume = context.createGain();

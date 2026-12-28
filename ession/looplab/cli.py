@@ -21,6 +21,10 @@ like. ``--list-settings`` prints all names with their values. Example:
     uv run scripts/loop_lab.py my_break.wav --preset hits \\
         --set order.method=markov --set chance.reverse=0.2
 
+Two or more recordings that act on each other are a separate command:
+``uv run scripts/loop_lab.py --interact drums.wav bass.wav`` (add
+``--help`` for its settings).
+
 The older automatic drum kit, which is still in development, is a
 separate command: ``uv run scripts/loop_lab.py --auto-kit my_break.wav``
 (add ``--help`` for its settings).
@@ -36,11 +40,19 @@ from pathlib import Path
 import soundfile as sf
 
 from ession.audio import Audio
-from ession.looplab import autokit_cli
+from ession.looplab import autokit_cli, interaction_cli
 from ession.looplab.autokit_cli import default_out_dir
-from ession.looplab.cutting import prepare
+from ession.looplab.cutting import describe_timing, prepare
 from ession.looplab.slice_output import write_slices
-from ession.looplab.slicer import COMPARE, PRESETS, cut_for, make_slices, preset_settings
+from ession.looplab.slicer import (
+    COMPARE,
+    PRESETS,
+    cut_for,
+    make_slices,
+    preset_settings,
+    project_tempo,
+)
+from ession.looplab.tempo import TIMINGS
 
 log = logging.getLogger("ession.looplab")
 
@@ -60,8 +72,15 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--variations", type=int, help="How many loops (default 6)")
     parser.add_argument("--compare", choices=COMPARE, help="What differs between the loops")
     parser.add_argument("--bars", type=int, help="Loop length in bars of four beats")
-    parser.add_argument("--tempo", type=float, help="Tempo of the loop (default: from the source)")
-    parser.add_argument("--source-tempo", type=float, help="Tempo of the source, if known")
+    parser.add_argument("--tempo", type=float, help="Project tempo: the grid of the loop "
+                        "(default: that of the source, or 120)")
+    parser.add_argument("--timing", choices=TIMINGS, default="auto",
+                        help="Timing of the recording: steady (one tempo), loose (a human player), "
+                        "none, or auto (default: judged from the hits)")
+    parser.add_argument("--source-tempo", type=float,
+                        help="Tempo of the recording (default: measured, if it has one)")
+    parser.add_argument("--tightness", type=float, default=0.5,
+                        help="Loose timing: 0 takes every beat as played, 1 changes speed smoothly")
     parser.add_argument("--start", type=float, default=0.0, help="Use the source from this second")
     parser.add_argument("--end", type=float, help="Use the source up to this second")
     parser.add_argument("--exclude", default="", metavar="N,N",
@@ -79,6 +98,9 @@ def main(argv: list[str] | None = None) -> int:
     if "--auto-kit" in argv:
         argv.remove("--auto-kit")
         return autokit_cli.main(argv)
+    if "--interact" in argv:
+        argv.remove("--interact")
+        return interaction_cli.main(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args(argv)
     try:
@@ -100,13 +122,17 @@ def main(argv: list[str] | None = None) -> int:
         if not args.input.is_file():
             raise ValueError(f"There is no file {args.input}")
         audio = Audio.read(args.input)
-        material = prepare(audio, args.input.name, args.source_tempo, args.start, args.end)
+        material = prepare(audio, args.input.name, args.source_tempo, args.start, args.end,
+                           args.timing, args.tightness)
         pieces = cut_for(material, settings)
         beyond = [i + 1 for i in settings.excluded if not 0 <= i < len(pieces)]
         if beyond:
             raise ValueError(f"There are {len(pieces)} pieces, so {beyond} cannot be excluded.")
-        tempo = f"{material.tempo:.2f} BPM ({material.tempo_origin})" if material.tempo else "none"
-        log.info("Source tempo: %s. The recording was cut into %d pieces.", tempo, len(pieces))
+        tempo = describe_timing(material)
+        log.info("Timing: %s. The recording was cut into %d pieces.", tempo, len(pieces))
+        if material.judgement:
+            log.info("%s", material.judgement.text())
+        log.info("Project tempo: %.2f BPM, %s.", *project_tempo(settings.tempo, [material]))
         out = args.out or default_out_dir(args.input)
         result = write_slices(
             make_slices(pieces, settings), out, pieces, settings, args.format, args.preset

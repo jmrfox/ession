@@ -36,7 +36,7 @@ from ession.looplab.render import PEAK, step_samples
 from ession.looplab.treatment import EFFECTS, TreatSettings, draw, treat
 
 DEFAULT_TEMPO = 120.0
-"""Used if the recording has no tempo and none was chosen."""
+"""The project tempo if none was typed and no recording has a tempo."""
 
 COMPARE = {
     "chance": "Only the random choices",
@@ -46,20 +46,12 @@ COMPARE = {
 
 
 @dataclass
-class SliceSettings:
-    """All settings of the slicer."""
+class Recipe:
+    """The three choices for one recording, and the pieces that are left out."""
 
     cut: CutSettings = field(default_factory=CutSettings)
     order: OrderSettings = field(default_factory=OrderSettings)
     treat: TreatSettings = field(default_factory=TreatSettings)
-    tempo: float | None = None
-    """Tempo of the loop in BPM. None follows the recording."""
-    bars: int | None = None
-    """Length in bars of four beats. None follows the recording."""
-    variations: int = 6
-    compare: str = "chance"
-    """What differs between the variations (:data:`COMPARE`)."""
-    seed: int = 0
     excluded: tuple[int, ...] = ()
     """Pieces that are not used, counted from 0."""
 
@@ -67,16 +59,6 @@ class SliceSettings:
         self.cut.validate()
         self.order.validate()
         self.treat.validate()
-        if self.tempo is not None and not 40 <= self.tempo <= 300:
-            raise ValueError("The loop tempo must be between 40 and 300 BPM")
-        if self.bars is not None and not 1 <= self.bars <= 64:
-            raise ValueError("bars must be between 1 and 64")
-        if not 1 <= self.variations <= 32:
-            raise ValueError("variations must be between 1 and 32")
-        if self.seed < 0:
-            raise ValueError("The seed must be 0 or a positive whole number.")
-        if self.compare not in COMPARE:
-            raise ValueError(f"compare must be one of {tuple(COMPARE)}")
 
     def set(self, name: str, value) -> None:
         """Set one setting by its name, such as ``order.change``.
@@ -91,30 +73,15 @@ class SliceSettings:
             getattr(self.treat, group)[key] = float(value)
             return
         target = {"": self, "cut": self.cut, "order": self.order, "treat": self.treat}.get(group)
-        known = () if target is None else [f.name for f in fields(target)]
-        if key not in known or key in ("cut", "order", "treat", "chance", "amount", "excluded"):
-            raise ValueError(f"There is no setting {name!r}")
-        current = getattr(target, key)
-        if isinstance(current, bool):
-            if isinstance(value, str):
-                if value.lower() not in ("yes", "no", "true", "false", "1", "0"):
-                    raise ValueError(f"{name} must be yes or no")
-                value = value.lower() in ("yes", "true", "1")
-            value = bool(value)
-        elif isinstance(current, str):
-            value = str(value or "").strip()
-        elif name == "tempo":
-            value = float(value) or None
-        elif name == "bars":
-            value = int(value) or None
-        else:
-            value = type(current)(value)
-        setattr(target, key, value)
+        if key in ("cut", "order", "treat", "chance", "amount", "excluded"):
+            target = None
+        set_field(target, key, name, value)
 
     def values(self) -> dict[str, object]:
         """Every setting by the name that :meth:`set` uses."""
         out: dict[str, object] = {
-            k: getattr(self, k) for k in ("tempo", "bars", "variations", "compare", "seed")
+            f.name: getattr(self, f.name) for f in fields(self)
+            if f.name not in ("cut", "order", "treat", "excluded")
         }
         for group in ("cut", "order", "treat"):
             for key, value in asdict(getattr(self, group)).items():
@@ -123,6 +90,58 @@ class SliceSettings:
                 else:
                     out[f"{group}.{key}"] = value
         return out
+
+
+def set_field(target, key: str, name: str, value) -> None:
+    """Set the field ``key`` of a settings object. Text is turned into the
+    type of the field. ``name`` is the full name, for messages. A field
+    that may be None gets None for 0, which means "automatic"."""
+    known = {} if target is None else {f.name: str(f.type) for f in fields(target)}
+    if key not in known:
+        raise ValueError(f"There is no setting {name!r}")
+    kind = known[key]
+    if kind == "bool":
+        if isinstance(value, str):
+            if value.lower() not in ("yes", "no", "true", "false", "1", "0"):
+                raise ValueError(f"{name} must be yes or no")
+            value = value.lower() in ("yes", "true", "1")
+        value = bool(value)
+    elif kind == "str":
+        value = str(value or "").strip()
+    else:
+        convert = int if kind.startswith("int") else float
+        value = convert(value)
+        if kind.endswith("| None"):
+            value = value or None
+    setattr(target, key, value)
+
+
+@dataclass
+class SliceSettings(Recipe):
+    """All settings of the slicer."""
+
+    tempo: float | None = None
+    """Project tempo in BPM: the grid of the loop. None takes the source
+    tempo, and :data:`DEFAULT_TEMPO` if the recording has none."""
+    bars: int | None = None
+    """Length in bars of four beats. None follows the recording."""
+    variations: int = 6
+    compare: str = "chance"
+    """What differs between the variations (:data:`COMPARE`)."""
+    seed: int = 0
+
+    def validate(self) -> None:
+        super().validate()
+        if self.tempo is not None and not 40 <= self.tempo <= 300:
+            raise ValueError("The project tempo must be between 40 and 300 BPM")
+        if self.bars is not None and not 1 <= self.bars <= 64:
+            raise ValueError("bars must be between 1 and 64")
+        if not 1 <= self.variations <= 32:
+            raise ValueError("variations must be between 1 and 32")
+        if self.seed < 0:
+            raise ValueError("The seed must be 0 or a positive whole number.")
+        if self.compare not in COMPARE:
+            raise ValueError(f"compare must be one of {tuple(COMPARE)}")
 
 
 class Preset(dict):
@@ -206,8 +225,22 @@ class SliceVariation:
         return Audio(self.mix if voice is None else self.voices[voice], self.sample_rate, 24)
 
 
+def project_tempo(typed: float | None, materials: list[Material]) -> tuple[float, str]:
+    """The one tempo that all results share, and where it comes from.
+
+    It is the typed one, or else that of the first recording with a tempo,
+    or else :data:`DEFAULT_TEMPO`.
+    """
+    if typed:
+        return float(typed), "set by hand"
+    for m in materials:
+        if m.tempo:
+            return float(m.tempo), f"from {m.name or 'the recording'}"
+    return DEFAULT_TEMPO, "the default, because no recording has a tempo"
+
+
 def loop_tempo(material: Material, settings: SliceSettings) -> float:
-    return float(settings.tempo or material.tempo or DEFAULT_TEMPO)
+    return project_tempo(settings.tempo, [material])[0]
 
 
 def loop_bars(material: Material, settings: SliceSettings) -> int:
@@ -267,6 +300,70 @@ def variation_settings(settings: SliceSettings, index: int) -> SliceSettings:
     return out
 
 
+class Player:
+    """Turns events into sound: it treats each piece and places it in a loop.
+
+    ``seed`` and ``draws`` decide the random treatment. A piece that is
+    treated in the same way twice is computed once. A whole piece stops after
+    ``longest`` samples, so that a drone is not laid over itself in a loop
+    that is shorter than the drone (None: no limit).
+    """
+
+    def __init__(
+        self, sounds: PieceSet, treat: TreatSettings, step: int,
+        excluded: frozenset[int] = frozenset(), seed: int = 0, draws: int = 0,
+        longest: int | None = None,
+    ) -> None:
+        self.sounds, self.settings, self.step = sounds, treat, step
+        self.seed, self.draws, self.longest = seed, draws, longest
+        self.key = None
+        if treat.move_chance > 0 or treat.chance.get("ring"):
+            # Ringing uses the pitch of the piece. Without this line it would
+            # depend on whether the pitches were measured earlier.
+            sounds.measure_pitches()
+        if treat.move_chance > 0:
+            self.key = key_of(sounds, treat)
+        self.loudest = max(sounds.pieces[i].level_db for i in usable(sounds, excluded))
+        self.treated = self.notes_moved = 0
+        self._cache: dict[tuple, tuple[np.ndarray, int]] = {}
+
+    def play(self, buffer: np.ndarray, event: Event, number: int) -> None:
+        """Add an event to a loop. ``number`` counts the events of the loop."""
+        sounds, t = self.sounds, self.settings
+        sr = sounds.material.sample_rate
+        piece = sounds.pieces[event.piece]
+        slot = max(8, int(round(event.length)))
+        chosen = draw(t, [self.seed, self.draws, 1, event.piece if t.same else number])
+        self.treated += bool(chosen)
+        move = 0.0
+        # Whether the same piece moves is drawn per event: a new melody
+        # needs the same note at different pitches.
+        rng = np.random.default_rng([self.seed, self.draws, 2, number])
+        u, v = rng.random(2)
+        if self.key and piece.pitch is not None and u < t.move_chance:
+            options = [d for d in range(-t.move_range, t.move_range + 1) if d] or [0]
+            move = move_in_key(piece.pitch, options[int(v * len(options))], *self.key)
+        self.notes_moved += move != 0
+        # The slot length only matters to some choices.
+        length = 0 if t.fit == "whole" and "stutter" not in chosen else slot
+        name = (event.piece, length, round(move, 6), tuple(chosen.items()))
+        if name not in self._cache:
+            hz = None if piece.pitch is None else 440 * 2 ** ((piece.pitch - 69) / 12)
+            edge = int(EDGE_SECONDS * sr)
+            raw = sounds.raw(event.piece)
+            if self.longest and t.fit == "whole":
+                raw = raw[: self.longest + edge]  # the fades overlap where the loop repeats
+            self._cache[name] = treat(
+                raw, sr, t, chosen, slot, self.step,
+                sounds.fade, edge, move, hz,
+            )
+        gain = event.gain
+        if t.even_loudness and not piece.silent:
+            gain *= 10 ** (t.even_loudness * (self.loudest - piece.level_db) / 20)
+        sound, lead = self._cache[name]
+        place(buffer, sound, int(round(event.start)) - lead, gain)
+
+
 def render(
     sounds: PieceSet, settings: SliceSettings, index: int = 0,
     rhythm: PieceSet | None = None,
@@ -291,61 +388,26 @@ def render(
     excluded = frozenset(s.excluded)
     events = arrange(rhythm or sounds, sounds, s.order, grid, excluded, s.seed, draws)
 
-    key = None
-    if t.move_chance > 0 or t.chance.get("ring"):
-        # Ringing uses the pitch of the piece. Without this line it would
-        # depend on whether the pitches were measured earlier.
-        sounds.measure_pitches()
-    if t.move_chance > 0:
-        key = key_of(sounds, t)
-    levels = [sounds.pieces[i].level_db for i in usable(sounds, excluded)]
-    edge = int(EDGE_SECONDS * sr)
+    player = Player(sounds, t, grid.step, excluded, s.seed, draws)
     count = max((e.voice for e in events), default=0) + 1
     voices = [np.zeros((grid.length, 2)) for _ in range(count)]
-    cache: dict[tuple, tuple[np.ndarray, int]] = {}
-    treated = notes_moved = 0
     for number, event in enumerate(events):
-        piece = sounds.pieces[event.piece]
-        slot = max(8, int(round(event.length)))
-        chosen = draw(t, [s.seed, draws, 1, event.piece if t.same else number])
-        treated += bool(chosen)
-        move = 0.0
-        # Whether the same piece moves is drawn per event: a new melody
-        # needs the same note at different pitches.
-        rng = np.random.default_rng([s.seed, draws, 2, number])
-        u, v = rng.random(2)
-        if key and piece.pitch is not None and u < t.move_chance:
-            options = [d for d in range(-t.move_range, t.move_range + 1) if d] or [0]
-            move = move_in_key(piece.pitch, options[int(v * len(options))], *key)
-        notes_moved += move != 0
-        # The slot length only matters to some choices.
-        length = 0 if t.fit == "whole" and "stutter" not in chosen else slot
-        name = (event.piece, length, round(move, 6), tuple(chosen.items()))
-        if name not in cache:
-            hz = None if piece.pitch is None else 440 * 2 ** ((piece.pitch - 69) / 12)
-            cache[name] = treat(
-                sounds.raw(event.piece), sr, t, chosen, slot, grid.step,
-                sounds.fade, edge, move, hz,
-            )
-        gain = event.gain
-        if t.even_loudness and not piece.silent:
-            gain *= 10 ** (t.even_loudness * (max(levels) - piece.level_db) / 20)
-        sound, lead = cache[name]
-        place(voices[event.voice], sound, int(round(event.start)) - lead, gain)
+        player.play(voices[event.voice], event, number)
 
     mix = np.sum(voices, axis=0)
     peak = max(float(np.abs(x).max()) for x in [mix, *voices])
     if peak > 0:
         mix, voices = mix * (PEAK / peak), [x * (PEAK / peak) for x in voices]
     used = {e.piece for e in events}
+    method = "hits" if s.cut.method == "beats" and material.tempo is None else s.cut.method
     text = (
-        f"{CUTS[s.cut.method]}; {ORDERS[s.order.method].lower()}"
+        f"{CUTS[method]}; {ORDERS[s.order.method].lower()}"
         f"{f', change {s.order.change:.2f}' if s.order.change else ''}; "
         f"{len(events)} events from {len(used)} of {len(sounds)} pieces; "
     )
-    text += f"{treated} events with effects" if treated else "no effects"
-    if notes_moved:
-        text += f", {notes_moved} notes moved within the key"
+    text += f"{player.treated} events with effects" if player.treated else "no effects"
+    if player.notes_moved:
+        text += f", {player.notes_moved} notes moved within the key"
     if t.transpose:
         text += f", all pieces moved by {t.transpose:g} semitones"
     return SliceVariation(
@@ -365,6 +427,6 @@ def cut_for(material: Material, settings: SliceSettings) -> PieceSet:
 
 
 __all__ = [
-    "COMPARE", "PRESETS", "STEPS_PER_BAR", "SliceSettings", "SliceVariation", "cut_for",
-    "key_remark", "loop_bars", "loop_tempo", "make_slices", "preset_settings", "render",
+    "COMPARE", "PRESETS", "STEPS_PER_BAR", "Player", "Recipe", "SliceSettings", "SliceVariation", "cut_for",
+    "key_remark", "loop_bars", "loop_tempo", "make_slices", "preset_settings", "project_tempo", "render",
 ]

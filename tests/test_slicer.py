@@ -95,7 +95,7 @@ def test_prepare_uses_hand_then_name_then_estimate():
     assert prepare(audio, "x 100 bpm.wav", 90).tempo == 90
     assert prepare(audio, "x 100 bpm.wav").tempo == 100
     estimate = prepare(audio, "x.wav")
-    assert "estimated" in estimate.tempo_origin
+    assert estimate.tempo_origin == "measured"
     assert min(abs(estimate.tempo / 120 - r) for r in (0.5, 1, 2)) < 0.02
     assert prepare(one_shot(), "kick.wav").tempo is None
     assert prepare(drone(), "drone.wav").tempo is None

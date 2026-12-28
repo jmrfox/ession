@@ -15,6 +15,9 @@ from test_looplab import SR, drone, drum_loop
 
 from ession import Audio
 from ession.looplab import LAYERS, gui, session
+from ession.looplab.gui_interaction import SWEEPS
+from ession.looplab.gui_parts import card
+from ession.looplab.interaction import InteractionSettings
 from ession.looplab.session import Favourite
 from ession.looplab.slicer import PRESETS, SliceSettings
 
@@ -197,7 +200,7 @@ def test_description_and_drawing(source):
 
 def test_card_shows_the_exact_tempo_and_repeating_players(loops):
     entry = loops.summary["variations"][0]
-    text = gui.card(loops, entry)
+    text = card(loops, entry)
     assert f"{entry['tempo_exact']:.4f} BPM" in text
     assert text.count("<audio controls loop") == 4
 
@@ -227,17 +230,18 @@ def test_page_is_private_and_serves_only_its_work_folder(loops, drum_file):
 def page_steps(page):
     """The Python functions behind the page, by name, and the default
     values of the slicer's controls."""
-    steps = {f.name: f for f in page.fns.values()}
+    # Both tabs have steps with the same names. The first tab comes first.
+    steps = {f.name: f for f in reversed(page.fns.values())}
     values = [c.value for c in steps["recut"].inputs[1:]]
     return {name: f.fn for name, f in steps.items()}, values
 
 
 def test_a_file_that_cannot_be_opened_closes_the_earlier_one(drum_file, tmp_path):
     steps, values = page_steps(gui.build_page(tmp_path))
-    *_, opened = steps["open_typed"](str(drum_file), 0, 0, 0, *values)
+    *_, opened = steps["open_typed"](str(drum_file), "auto", 0, 0.5, 0, 0, *values)
     assert opened[0].name == drum_file.name
     assert len(opened[1].pieces) > 4 and CREDIT in opened[3]
-    done = list(steps["open_typed"](str(tmp_path / "missing.wav"), 0, 0, 0, *values))
+    done = list(steps["open_typed"](str(tmp_path / "missing.wav"), "auto", 0, 0.5, 0, 0, *values))
     assert all(step[0] is None and step[1] is None and step[4] == "" for step in done)
     assert "could not be opened" in done[-1][3]
     assert "no file" in done[-1][3]
@@ -247,7 +251,7 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     page = gui.build_page(tmp_path)
     steps, values = page_steps(page)
     names = [c.label for c in page.fns[next(k for k, f in page.fns.items() if f.name == "recut")].inputs[1:]]
-    *_, (_, opened, excluded, _, view) = steps["open_typed"](str(drum_file), 120, 0, 0, *values)
+    *_, (_, opened, excluded, _, view) = steps["open_typed"](str(drum_file), "auto", 120, 0.5, 0, 0, *values)
     assert excluded == []
     data = json.loads(view)
     assert len(data["pieces"]) == len(opened.pieces) == 16
@@ -259,7 +263,7 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     values[names.index("Where to cut")] = "hits"
     values[names.index("Variations")] = 2
     with pytest.raises(gui.gr.Error, match="do not match"):
-        list(steps["make"](opened, [], "hits", "wav", 120, 0, 0, *values))
+        list(steps["make"](opened, [], "hits", "wav", "auto", 120, 0.5, 0, 0, *values))
     opened, excluded, text, view = steps["recut"](opened, *values)
     assert "16 pieces" in text and json.loads(view)["id"] == opened.number
 
@@ -268,14 +272,14 @@ def test_page_cuts_excludes_and_makes(drum_file, tmp_path):
     old = gui.gr.SelectData(None, {"index": opened.number - 1, "value": [1], "selected": True})
     assert steps["exclude"](opened, old) == gui.gr.skip()
 
-    *_, (loops, status) = steps["make"](opened, [0, 5], "hits", "wav", 120, 0, 0, *values)
+    *_, (loops, status) = steps["make"](opened, [0, 5], "hits", "wav", "auto", 120, 0.5, 0, 0, *values)
     assert status == "" and len(loops.summary["variations"]) == 2
     assert loops.summary["settings"]["excluded_pieces"] == [1, 6]
     played = {piece for v in loops.summary["variations"] for _, piece in v["order"]}
     assert not played & {1, 6}
 
     with pytest.raises(gui.gr.Error, match="not in use"):
-        list(steps["make"](opened, [], "hits", "wav", 120, 500, 0, *values))
+        list(steps["make"](opened, [], "hits", "wav", "auto", 120, 0.5, 500, 0, *values))
 
     entry = loops.summary["variations"][0]
     folder = session.save_favourite(Favourite(loops, entry), tmp_path / "keep")
@@ -315,3 +319,69 @@ def test_favourite_steps_wait_for_each_other(tmp_path):
     assert queues["open_file"] == queues["open_typed"] == queues["exclude"] == queues["recut"] == ("source", 1)
     ticks = next(b for b in page.blocks.values() if isinstance(b, gui.gr.CheckboxGroup))
     assert ticks.interactive is True  # otherwise nothing can be unticked
+
+
+# ── The tab with two recordings ─────────────────────────────────
+
+
+@pytest.fixture
+def two(tmp_path):
+    """The page, the step that makes the variations, and those that open A and B."""
+    page = gui.build_page(tmp_path)
+    fns = list(page.fns.values())
+    make = next(f for f in fns if f.name == "make_interaction")
+    return page, make, [f for f in fns if f.name == "open_typed"][1:]
+
+
+def test_two_recordings_act_on_each_other(two, drum_file, tmp_path):
+    _, make, openers = two
+    other = drone(3.0, sr=32000)
+    other.metadata = {"comment": "a second credit"}
+    other = other.write(tmp_path / "drone.wav")
+    states = {}
+    for opener, path, timing in zip(openers, (drum_file, other), ("steady", "none")):
+        fields = opener.inputs[1:]
+        values = [timing if c.label == "Timing" else c.value for c in fields]
+        *_, (_, opened, excluded, text, view) = opener.fn(str(path), *values)
+        states[opener.outputs[1]._id], states[opener.outputs[2]._id] = opened, excluded
+        states[fields[0]._id] = timing
+        assert json.loads(view)["pieces"] and ("no tempo" in text) == (timing == "none")
+    inputs = [states.get(c._id, c.value) for c in make.inputs]
+    *_, (loops, status) = make.fn(*inputs)
+    assert status == "" and len(loops.summary["variations"]) == 8
+    entry = loops.summary["variations"][-1]
+    assert card(loops, entry).count("<audio controls loop") == 3
+    folder = session.save_favourite(Favourite(loops, entry), tmp_path / "keep")
+    expected = {*entry["files"].values(), "loops.json", "index.html"}
+    assert {p.name for p in folder.iterdir()} == expected
+    text = (folder / "index.html").read_text(encoding="utf-8")
+    assert CREDIT in text and "a second credit" in text
+    with pytest.raises(gui.gr.Error, match="for A"):
+        list(make.fn(*[c.value for c in make.inputs]))
+
+
+def test_every_interaction_setting_has_a_control(two):
+    _, make, _ = two
+    settings = InteractionSettings()
+    shared = [n for n in settings.values() if not n.startswith(("a.", "b."))]
+    components = make.inputs[2 : 2 + len(shared)]
+    assert all(c.label for c in components)
+    settings.compare = "sweep"
+    for name, (_, low, high) in SWEEPS.items():
+        settings.sweep = name
+        settings.sweep_from, settings.sweep_to = low or 0, high or 1
+        settings.validate()
+
+
+def test_each_tab_has_its_own_favourites(two):
+    saves = [f for f in two[0].fns.values() if f.name == "save"]
+    assert len(saves) == 2 and saves[0].inputs[0]._id != saves[1].inputs[0]._id
+
+
+def test_tightness_is_shown_and_used_however_it_is_changed(two):
+    """Automatic timing can be loose, and arrow keys send no "release" event."""
+    page = two[0]
+    sliders = [b for b in page.blocks.values() if getattr(b, "label", "") == "Tightness of the beats"]
+    assert len(sliders) == 3 and all(s.visible for s in sliders)
+    targets = {t for f in page.fns.values() if f.name == "change_part" for t in f.targets}
+    assert all((s._id, "change") in targets for s in sliders)

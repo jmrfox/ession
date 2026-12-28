@@ -69,7 +69,7 @@ If the sound repeats every $\tau$ samples, $d'(\tau)$ is near 0, and the pitch i
 
 ### On the beat grid, equal pieces, and grains
 
-The beat grid uses the tempo $T$ of the recording. A piece of $m$ sixteenth notes lasts $15 m / T$ seconds. The tempo comes from your own number, from the file name if it contains one (such as `100-bpm`), or from an estimate if there are at least four hits. **Limitation:** the estimate can be wrong, most often by a factor of two.
+The beat grid uses the **source tempo** $T$, the tempo of the recording. A piece of $m$ sixteenth notes lasts $15 m / T$ seconds. The tempo comes from your own number, from the file name if it contains one (such as `100-bpm`), or from a measurement. A recording can also have a beat that drifts, or no tempo at all. You choose this with `--timing steady`, `loose` or `none`. Without your choice, a measured tempo is used only if the hits really fall on a regular grid. [Page 18](18-two-recordings.md#two-tempos) explains the three kinds of timing, the judgement and the settings that move cuts onto the grid or away from it. **Limitation:** a measured tempo can be wrong, most often by a factor of two. A recording without a tempo cannot be cut on the beat grid, so it is cut at hits, and a note says so.
 
 **Equal pieces** divide the length by a number. **Grains** all have one length, usually 20 to 300 milliseconds, and may overlap. Their places are a mixture of even and random positions, set by **scatter**.
 
@@ -105,7 +105,7 @@ where $q$ is the **similarity** setting. With $q = 1$ only the most similar piec
 
 ### Rhythm
 
-The order says *which* piece plays, and the rhythm says *when*. There are three rhythms: the cut points of the recording, stretched to the tempo of the loop; the natural length of each chosen piece, rounded to sixteenth notes; or even steps. If the recording does not start on its first beat, the rhythm of the recording starts with the piece that contains the first beat. Euclidean and L-system patterns have a rhythm of their own.
+The order says *which* piece plays, and the rhythm says *when*. There are three rhythms: the cut points of the recording, stretched to the tempo of the loop (without a source tempo, nothing is stretched, and each piece goes to the nearest sixteenth note); the natural length of each chosen piece, rounded to sixteenth notes; or even steps. If the recording does not start on its first beat, the rhythm of the recording starts with the piece that contains the first beat. Euclidean and L-system patterns have a rhythm of their own.
 
 A **phrase** of a few bars can repeat, with a chance that single events change at each repeat. Repetition is what lets a listener hear a pattern in an unstructured sound. Other settings leave out events, vary their loudness, delay every second sixteenth note (**swing**) or pull events onto the grid.
 
@@ -123,7 +123,7 @@ The key can be estimated. The time spent on each of the 12 notes is compared, by
 
 ## The mathematics of an exact loop
 
-One sixteenth note is rounded once to a whole number of samples, $S = \mathrm{round}(15 f_s / T)$. A loop of $B$ bars has exactly $16 B S$ samples. The real tempo is $T' = 15 f_s / S$, which differs from $T$ by less than 0.05% at the usual tempos and sample rates. Type $T'$ into your music program. The program prints it as the **exact tempo**.
+Here $T$ is the **project tempo**, the tempo of the result. It is the one that you type, or else the source tempo, or else 120 BPM. One sixteenth note is rounded once to a whole number of samples, $S = \mathrm{round}(15 f_s / T)$. A loop of $B$ bars has exactly $16 B S$ samples. The real tempo is $T' = 15 f_s / S$, which differs from $T$ by less than 0.05% at the usual tempos and sample rates. Type $T'$ into your music program. The program prints it as the **exact tempo**.
 
 What runs past the end of the loop, such as the tail of a piece or an echo, is added at its start. For a sound $s$ with volume $g$ at position $p$ in a loop of $N$ samples,
 
@@ -176,9 +176,9 @@ uv run scripts/loop_lab.py my_break.wav --preset hits --set order.method=markov 
 ## What the code does
 
 - `cutting.py` cuts, `ordering.py` orders, `treatment.py` changes pieces, and `slicer.py` joins the three and holds the presets.
-- The rhythm and the sounds are two separate inputs of the ordering step. They come from the same recording now, but the code already accepts two recordings, also with different sample rates (`render(sounds, settings, rhythm=...)`). The page and the command line do not offer this yet, and every loop still takes its sounds from one recording.
+- The rhythm and the sounds are two separate inputs of the ordering step. On this page they come from the same recording. [Page 18](18-two-recordings.md) explains how two or more recordings act on each other.
 - The same recording, settings and seed give the same loops. **Limitation:** another version of librosa or pedalboard (the effects library) can change details.
-- **Limitation:** every bar has four beats, and the tempo is constant.
+- **Limitation:** every bar has four beats, and the tempo of a loop is constant.
 - **Limitation:** MP3 files have a short silence at both ends, so they do not repeat cleanly. Use WAV or FLAC.
 
 ## Structure
