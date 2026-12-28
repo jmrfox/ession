@@ -8,7 +8,7 @@ everywhere in the loop lab.) The measurements lead to two results:
   correct it.
 - Its **roles**: numbers from 0 to 1 that say how well it could serve as
   the rhythm, the bass, the sustained sound and so on. The planner
-  (:mod:`ession.kit.plan`) chooses with them. A recording can be good at
+  (:mod:`ession.kit.recipes`) chooses with them. A recording can be good at
   several roles.
 """
 

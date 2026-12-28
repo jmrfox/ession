@@ -393,6 +393,14 @@ def test_names_that_differ_only_in_capitals_get_a_number(tmp_path):
     assert len({n.lower() for n in names}) == 3
 
 
+def test_a_file_that_breaks_off_is_explained(tmp_path):
+    path = save(tmp_path, "tone.flac", tone(3))
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2] + bytes(3000))
+    assert build._hear(build._HearJob("tone.flac", str(path), str(tmp_path), RATE, [0])) \
+        == "it is damaged and cannot be read to its end"
+
+
 def test_likeness_finds_a_passage():
     x = noise(4, 1).astype(np.float32)
     assert likeness(0.1 * x[20000:40000], x) == pytest.approx(1, abs=0.01)

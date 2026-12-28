@@ -121,7 +121,7 @@ def kit_tab() -> None:
                 name = gr.Textbox(label="Name", placeholder="The name of the folder")
                 stems = gr.Checkbox(False, label="Also write every track as a WAV file")
         with gr.Column(scale=2, min_width=480):
-            status = gr.Markdown("The result is shown here.")
+            status = gr.Markdown("The result is shown here.", min_height=90)  # room for the progress
             made = gr.Dataframe(headers=["Bars", "Tracks", "Made from"], interactive=False,
                                 label="Sounds", wrap=True)
             with gr.Accordion("What ession hears in the files (optional)", open=False):

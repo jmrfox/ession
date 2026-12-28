@@ -147,6 +147,8 @@ def _hear(job: _HearJob) -> Heard | str:
             pickle.dump(material, file, protocol=pickle.HIGHEST_PROTOCOL)
         np.save(Path(job.folder) / f"{job.name}.slow.npy", slow_copy(material.mono, job.rate))
         return heard
+    except sf.LibsndfileError:
+        return "it is damaged and cannot be read to its end"
     except Exception as err:  # one bad file must not stop the others
         return str(err).rstrip(".") or repr(err)
 
