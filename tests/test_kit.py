@@ -481,6 +481,17 @@ def test_command(sounds, tmp_path, caplog):
     assert main([str(tmp_path / "nothing")]) == 2
 
 
+@pytest.mark.parametrize("extra, text", [
+    (["--sounds", "abc"], "whole numbers after --sounds, not 'abc'"), (["--sounds", "3,7"], "belong to --again"),
+    (["--out", "beat one.wav"], "is a file"), (["--again", "beat one.wav", "--sounds", "1"], "is not the list of a song kit"),
+])
+def test_wrong_input_is_explained_at_once(sounds, caplog, monkeypatch, extra, text):
+    monkeypatch.chdir(sounds)
+    monkeypatch.setattr(build, "_hear_places", None)  # nothing may start
+    assert main([str(sounds), *extra]) == 2
+    assert text in caplog.text
+
+
 def test_stopping_the_command_gives_a_clear_message(sounds, tmp_path, caplog, monkeypatch):
     def stop(*_):
         raise KeyboardInterrupt

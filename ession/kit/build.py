@@ -345,6 +345,8 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
     """Make a project from folders and files. Nothing in ``out`` is replaced."""
     s = settings or KitSettings()
     s.validate()
+    if Path(out).is_file():  # said now, and not after minutes of work
+        raise ValueError(f"{out} is a file. Choose a folder for the project.")
     began = time.time()
     with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
         work = Path(folder)
@@ -488,7 +490,7 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
         old = json.loads(listing.read_text(encoding="utf-8"))
         known = {entry["number"]: entry for entry in old["sounds"]}
         recordings = {r["name"]: r for r in old["recordings"]}
-    except (json.JSONDecodeError, KeyError, TypeError) as err:
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError) as err:
         raise ValueError(f"{listing} is not the list of a song kit.") from err
     if wrong := [n for n in numbers if n not in known]:
         raise ValueError(f"The list has no sound {wrong[0]}. It has the numbers 1 to {len(known)}.")
