@@ -179,8 +179,10 @@ def test_thinning_keeps_the_strongest_notes(pattern):
 def test_thinning_leaves_no_bar_empty(bars):
     """The first bars once kept all notes, and the last ones almost none."""
     even, led = Rhythm.from_pattern(STEP, bars, SR, 1, "euclid", pulses=7), Rhythm.from_loop(drum_loop(bars=bars))
-    for rhythm, differ in (even, 0), (led, 1):
-        assert np.ptp(np.bincount(rhythm.thinned(0.55).starts // BAR, minlength=bars)) <= differ
+    for share in (0.35, 0.55, 0.8):
+        assert np.ptp(np.bincount(even.thinned(share).starts // BAR, minlength=bars)) == 0
+        kept = np.bincount(led.thinned(share).starts // BAR, minlength=bars)
+        assert kept.min() > 0 and abs(kept[: bars // 2].sum() - kept[bars // 2 :].sum()) <= 2
 
 
 # ── Playing ──────────────────────────────────────────────────────

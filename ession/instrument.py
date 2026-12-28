@@ -227,16 +227,18 @@ def _onset(data: np.ndarray, rate: int, first: int, last: int) -> int:
 # ── Rhythm ───────────────────────────────────────────────────────
 
 
-def _strongest(levels: np.ndarray, count: int) -> np.ndarray:
+def _strongest(levels: np.ndarray, count: int, near: float) -> np.ndarray:
     """The places of the ``count`` highest levels, in order.
 
-    Levels within 6 decibels of the lowest one that is kept count as nearly
-    equal. They are divided into groups of neighbours, and the highest of each group is kept.
+    Levels up to ``near`` times higher or lower than the lowest one that is kept
+    count as nearly equal. They are divided into groups of neighbours, and the highest of each group is kept.
     """
     limit = np.sort(levels)[-count]
-    sure = np.flatnonzero(levels > 2 * limit)
-    near = np.flatnonzero((levels <= 2 * limit) & (levels >= limit / 2))
-    groups = np.array_split(near, count - len(sure))
+    sure = np.flatnonzero(levels > near * limit)
+    equal = np.flatnonzero((levels <= near * limit) & (levels >= limit / near))
+    wanted = count - len(sure)
+    # The larger groups are spread over the loop as well, and do not all come first.
+    groups = np.split(equal, np.arange(1, wanted) * len(equal) // wanted)
     return np.sort(np.r_[sure, [group[np.argmax(levels[group])] for group in groups]]).astype(int)
 
 
@@ -324,14 +326,14 @@ class Rhythm:
             raise ValueError(f"share must be above 0 and at most 1, not {share}")
         count = max(1, round(share * len(self.starts)))
         if not self.bar:
-            kept = _strongest(self.levels, count)
+            kept = _strongest(self.levels, count, 2.0)  # hits of a recording are never exactly equal
         else:
             # A place is a sixteenth note of the bar and one of the three sounds.
             step = np.round(self.starts * STEPS / self.bar).astype(int) % STEPS
             _, place = np.unique(3 * step + self.sounds, return_inverse=True)
             levels = np.bincount(place, self.levels)  # a place that is used in few bars is weak
             for most in range(1, len(levels) + 1):
-                kept = np.flatnonzero(np.isin(place, _strongest(levels, most)))
+                kept = np.flatnonzero(np.isin(place, _strongest(levels, most, 1.4)))
                 if len(kept) >= count - self.length / self.bar / 2:
                     break
         return replace(self, starts=self.starts[kept], levels=self.levels[kept], sounds=self.sounds[kept])
