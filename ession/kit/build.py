@@ -29,7 +29,7 @@ from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import listen
 from ession.kit.bench import Bench, material_file
-from ession.kit.choose import BASS_LOW, Measured, audible, choose, measure, slow_copy
+from ession.kit.choose import BASS_LOW, Measured, audible, choose, is_bass, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
@@ -175,7 +175,7 @@ def _attempt(job: _MakeJob) -> _Made:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
         tracks = {name: audible(data, job.rate) for name, data in tracks.items()}
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
-        if job.test and recipe.group == "bass" and not found.problem and found.low < BASS_LOW:
+        if job.test and is_bass(recipe) and not found.problem and found.low < BASS_LOW:
             found.problem = "it is not low enough for a bass"
         files = {}
         if not found.problem:
@@ -397,6 +397,12 @@ def _remarks(heard: list[Heard], impossible: list[str]) -> list[str]:
     out = [f"{h.name} has no steady rhythm that can be measured with certainty. Its hits keep their order and "
            "times, but it is not fitted to the tempo, and its hits need not fall on the beats of the project."
            for h in marked if not listen.steady(h)]
+    if "instruments" in impossible and len(marked) < len(heard):
+        rings = [h.name for h in marked if any(h.rings.values())]
+        out.append("No recording rings clearly enough to be played as an instrument, so the group Instrument is left out."
+                   if not rings else "The group Instrument is left out, because only structural recordings ring clearly: "
+                   f"{', '.join(rings)}.")
+        impossible = [g for g in impossible if g != "instruments"]
     if impossible:
         out.append("Every recording is structural. These groups need another recording and are left out: "
                    f"{', '.join(GROUPS[g][0] for g in impossible)}.")

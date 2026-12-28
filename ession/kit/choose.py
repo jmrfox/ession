@@ -25,7 +25,8 @@ from ession.circular import filter_loop
 from ession.kit.recipes import MIX, Recipe
 from ession.looplab.analysis import spectral_flatness, without_rumble
 
-LOUDNESS = {"textures": -23.0, "hits": -17.0}
+LOUDNESS = {"textures": -23.0, "hits": -17.0, "instrument-chords": -23.0}
+"""Exceptions from the usual level, for a group or for one kind of sound."""
 USUAL_LOUDNESS = -19.0
 """The level to which stems are set, in decibels below full scale."""
 
@@ -65,6 +66,10 @@ class Measured:
     """For each track, the factor that gives it its final level."""
     peaks: dict[str, float]
     """The highest sample of each track at that level."""
+
+
+def is_bass(recipe: Recipe) -> bool:
+    return recipe.group == "bass" or recipe.maker == "instrument-bass"
 
 
 def audible(data: np.ndarray, rate: int) -> np.ndarray:
@@ -155,7 +160,7 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
         power = np.sum(np.abs(fft.rfft(data, axis=0)) ** 2, axis=1)
         if power[fft.rfftfreq(len(data), 1 / rate) > 40].sum() < 0.5 * power.sum():
             problem = problem or "most of it is too low to be heard"
-        wanted = LOUDNESS.get(recipe.group, USUAL_LOUDNESS)
+        wanted = LOUDNESS.get(recipe.maker, LOUDNESS.get(recipe.group, USUAL_LOUDNESS))
         gains[name] = min(10 ** ((wanted - loudness(data, rate)) / 20), PEAK / peak)
         peaks[name] = round(peak * gains[name], 4)
     if problem:
@@ -255,7 +260,7 @@ def quality(recipe: Recipe, m: Measured, chosen: bool = False) -> float:
     if recipe.group == "hits" or recipe.maker in ("swell", "fill"):
         return 0.85
     pulse = 1.0 if chosen else m.pulse
-    if recipe.group == "bass":
+    if is_bass(recipe):
         value = 0.45 + 0.25 * pulse + 0.3 * min(1.0, 1.5 * m.low)
     else:
         value = 0.6 + 0.4 * pulse

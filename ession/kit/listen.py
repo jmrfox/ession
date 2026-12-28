@@ -25,6 +25,7 @@ import numpy as np
 import soundfile as sf
 
 from ession.audio import Audio
+from ession.instrument import USES, Rhythm, judge
 from ession.looplab.cutting import CutSettings, Material, at_rate, cut, find_hits, prepare
 from ession.looplab.pitch_track import CLEAR, track_pitch
 
@@ -36,10 +37,12 @@ KINDS = {
     "changing": "long and changing",
 }
 
-ROLES = ("rhythm", "strike", "bass", "body", "sustained", "ringing", "variety")
+ROLES = ("rhythm", "strike", "bass", "body", "sustained", "ringing", "variety", *(f"ring-{use}" for use in USES))
 """rhythm: gives the times. strike: has separate hits. bass: has a pitch.
 body: has sound above the bass that can be moved down to become a new bass.
-sustained: sounds without pauses. ringing: its hits ring on. variety: contains many different moments."""
+sustained: sounds without pauses. ringing: its hits ring on. variety: contains many different moments.
+ring-drums, ring-bass, ring-chords and ring-driven: how well its tones can be played as an
+instrument in this way (:func:`ession.instrument.judge`), or 0 if it does not ring clearly."""
 
 WINDOW = 45.0
 """Seconds that are used of a long recording. This limits time and memory."""
@@ -96,6 +99,10 @@ class Heard:
     structure: bool = False
     """A person marked it as structural: its hits keep their order and their times."""
     credit: dict[str, str] = field(default_factory=dict)
+    rings: dict[str, float] = field(default_factory=dict)
+    """How well it can be played as an instrument, for each way of playing."""
+    clear_hits: float = 0.0
+    """Hits per second that are clear enough to lead an instrument."""
 
     @property
     def density(self) -> float:
@@ -122,6 +129,7 @@ class Heard:
         out[best] = max(out[best], (0.6 + 0.4 * self.certainty) * moving if self.kind == "loop" else 0.7)
         if self.kind != "loop":
             out["rhythm"] = min(out["rhythm"], 0.3)
+        out |= {f"ring-{use}": self.rings.get(use, 0.0) for use in USES}
         return {name: round(min(value, 1.0), 4) for name, value in out.items()}
 
     def values(self) -> dict:
@@ -358,6 +366,10 @@ def describe(material: Material, name: str, path: str | Path, start: float = 0.0
         if len(places) == 12:
             break
     whole = sf.info(str(path)).duration if Path(path).is_file() else seconds
+    try:
+        clear_hits = len(Rhythm.from_loop(material.audio).starts) / seconds
+    except ValueError:  # too few of them, or the recording is too short
+        clear_hits = 0.0
     return Heard(
         name, str(path), found, start, round(seconds, 3), round(whole, 3), timing,
         material.tempo, round(certainty, 3), material.tempo_origin, hits, round(pauses, 3),
@@ -366,6 +378,7 @@ def describe(material: Material, name: str, path: str | Path, start: float = 0.0
         round(ring_time(mono, rate), 2), round(change, 3),
         [round(p * BLOCK, 2) for p in places], short_names([name])[name], kind is not None,
         credit={k: v for k, v in material.audio.metadata.items() if k in ("artist", "title", "comment")},
+        rings=judge(material.audio).uses, clear_hits=round(clear_hits, 3),
     )
 
 

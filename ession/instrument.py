@@ -760,10 +760,15 @@ class Instrument:
         from 0 to 1 is how far the loudness of the result moves as that of the
         leader, because long tones would otherwise fill all pauses. ``seed``
         chooses the measured place and moves its tones by up to 5 semitones.
+        If the leader has no clear hits, no attacks are added.
         """
         if not 0 <= follow <= 1:
             raise ValueError(f"follow must be from 0 to 1, not {follow}")
-        rhythm = Rhythm.from_loop(leader)
+        try:
+            rhythm = Rhythm.from_loop(leader)
+        except ValueError:
+            nothing = np.zeros(0, dtype=int)
+            rhythm = Rhythm(nothing, np.zeros(0), nothing, len(leader), leader.sample_rate, leader.to_stereo())
         self._check(rhythm)
         tone, rng = tone or DEFAULTS["driven"], np.random.default_rng([seed, 5])
         voice = self.voices[int(rng.integers(len(self.voices)))]
@@ -775,7 +780,9 @@ class Instrument:
         given, own = (np.sqrt(smooth((x**2).mean(axis=1), seconds * self.rate).clip(0))
                       for x, seconds in ((rhythm.leader.data, 0.006), (ringing, 0.02)))
         gain = ((given + 0.02 * given.max()) / (own + 0.05 * own.max() + 1e-12)) ** follow
-        strikes = self._strikes(rhythm, rhythm.lengths(), [], 0)
+        attacks = None
+        if len(rhythm.starts):
+            attacks = self._attacks(rhythm, self._strikes(rhythm, rhythm.lengths(), [], 0))
         # A hum in the recording would otherwise answer the bass of the leader and cover the rest.
         ringing = _less_bass(ringing * gain[:, None], self.rate)
-        return self._finish(ringing, self._attacks(rhythm, strikes), tone)
+        return self._finish(ringing, attacks, tone)

@@ -138,6 +138,14 @@ def test_the_strike_of_an_instrument_starts_with_its_hit():
         assert np.argmax(level > 0.2 * level.max()) < 0.004 * SR
 
 
+def test_a_loop_without_hits_can_still_strike(instrument):
+    steady = Audio(np.stack([noise(BAR)] * 2, axis=1), SR)
+    with pytest.raises(ValueError, match="cannot lead"):
+        Rhythm.from_loop(steady)
+    out = instrument.driven(steady).data
+    assert out.shape == (BAR, 2) and np.abs(out).max() > 0.05
+
+
 def test_a_loop_without_hits_cannot_lead():
     with pytest.raises(ValueError, match="cannot lead"):
         Rhythm.from_loop(Audio(np.zeros((BAR, 2)), SR))

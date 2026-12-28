@@ -677,6 +677,67 @@ def test_no_group_changes_a_structural_recording(marked, tmp_path, structure):
         assert 0.5 < led[True, True] / (led[True, True] + led[False, True]) < 0.9  # about 70 percent
 
 
+# ── Instruments ─────────────────────────────────────────────────
+
+PLAYED = [name for name, part in MIX.items() if part.group == "instruments"]
+
+
+def test_only_recordings_that_ring_are_played(marked, tmp_path):
+    heard, _ = in_order(marked, ["uneven 120 bpm.wav"], tmp_path)
+    rings = {h.name for h in heard if any(h.rings.values())}
+    assert "low tone.flac" in rings and "beat one.wav" not in rings
+    planner = Planner(heard, 2, 0.5, 1)
+    for maker in PLAYED:
+        assert planner.possible(maker) and planner.possible(maker, "low tone.flac")
+        assert not planner.possible(maker, "beat one.wav")
+        recipes = [SOUNDS[maker].plan(planner) for _ in range(60)]
+        assert {r.sources[-1] for r in recipes} == rings - {"uneven 120 bpm.wav"}
+        led = np.mean([r.sources[0] == "uneven 120 bpm.wav" for r in recipes])
+        assert 0.5 < led < 0.9  # about 70 percent
+        assert all("pattern" in r.values for r in recipes if len(r.sources) == 1 and "share" in r.values)
+
+
+def test_a_leader_without_clear_hits_is_replaced(marked, tmp_path):
+    heard, bench = in_order(marked, ["machine.wav"], tmp_path)
+    machine = next(h for h in heard if h.name == "machine.wav")
+    machine.clear_hits = 0.0
+    planner = Planner(heard, 2, 0.5, 1)
+    for maker in ("instrument-drums", "instrument-bass"):
+        assert not planner.possible(maker, "machine.wav")
+        recipes = [SOUNDS[maker].plan(planner) for _ in range(20)]
+        assert not any("machine.wav" in r.sources for r in recipes)
+        assert {len(r.sources) for r in recipes} == {1, 2}
+    driven = next(r for r in (SOUNDS["instrument-driven"].plan(planner) for _ in range(20)) if r.sources[0] == "machine.wav")
+    assert np.abs(SOUNDS["instrument-driven"].make(bench, driven)[""]).max() > 0.01
+
+
+def test_the_choice_is_spread_over_the_recordings_that_ring(heard):
+    planner = Planner(heard, 2, 0.5, 1)
+    for h in heard:
+        planner.roles[h.name]["ring-bass"] = 0.9 if h is heard[0] else 0.6
+    count = Counter(SOUNDS["instrument-bass"].plan(planner).sources[-1] for _ in range(20))
+    assert len(count) == len(heard) and max(count.values()) <= 8
+
+
+def test_a_kit_of_instruments_has_every_kind_and_says_what_it_is(marked, tmp_path):
+    settings = KitSettings(sounds=5, bars=2, workers=1, groups=("instruments",), structure=("uneven",))
+    made = make_kit([marked], tmp_path, settings).summary
+    assert {s["maker"] for s in made["sounds"]} == set(PLAYED)
+    assert all(s["tracks"][0].startswith("Instrument 0") for s in made["sounds"])
+    assert all(s["low_share"] >= 0.5 for s in made["sounds"] if s["maker"] == "instrument-bass")
+    assert max(max(s["peaks"]) for s in made["sounds"]) < 0.8
+
+
+def test_without_a_ringing_recording_the_group_is_left_out(tmp_path):
+    save(tmp_path, "beat.wav", drums())
+    save(tmp_path, "beat two.wav", drums(seed=1, tempo=100))
+    made = make_kit([tmp_path], tmp_path / "out", KitSettings(sounds=2, bars=1, workers=1, groups=("drums", "instruments")))
+    assert {s["group"] for s in made.summary["sounds"]} == {"drums"}
+    assert any("No recording rings clearly" in r for r in made.summary["remarks"])
+    with pytest.raises(ValueError, match="No recording rings clearly"):
+        make_kit([tmp_path], tmp_path / "out", KitSettings(bars=1, workers=1, groups=("instruments",)))
+
+
 def test_structural_recordings_decide_the_tempo():
     def loop(name, tempo, structure=False, certainty=1.0, kind="loop"):
         return hearing.Heard(name, "", kind, 0, 8, 8, "auto", tempo, certainty, "", 20, 0, 0, 0, None, 0, 0, 0, 0,
