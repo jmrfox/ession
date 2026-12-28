@@ -13,7 +13,7 @@ frequency bands.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import librosa
 import numpy as np
@@ -65,6 +65,8 @@ class Measured:
     """For each track, the factor that gives it its final level."""
     peaks: dict[str, float]
     """The highest sample of each track at that level."""
+    lows: dict[str, float] = field(default_factory=dict)
+    """For each track, the share of its energy below 200 hertz."""
 
 
 def audible(data: np.ndarray, rate: int) -> np.ndarray:
@@ -140,7 +142,7 @@ def _levels(mono: np.ndarray, rate: int, bar: int) -> tuple[np.ndarray, np.ndarr
 def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
             sources: dict[str, np.ndarray]) -> Measured:
     """Test and describe one candidate. ``sources`` are slow copies of its recordings."""
-    gains, peaks = {}, {}
+    gains, peaks, lows = {}, {}, {}
     problem = ""
     for name, data in tracks.items():
         peak = float(np.abs(data).max()) if len(data) else 0.0
@@ -153,7 +155,9 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
             gains[name] = peaks[name] = 0.0
             continue
         power = np.sum(np.abs(fft.rfft(data, axis=0)) ** 2, axis=1)
-        if power[fft.rfftfreq(len(data), 1 / rate) > 40].sum() < 0.5 * power.sum():
+        hz = fft.rfftfreq(len(data), 1 / rate)
+        lows[name] = float(power[hz < 200].sum() / power.sum())
+        if power[hz > 40].sum() < 0.5 * power.sum():
             problem = problem or "most of it is too low to be heard"
         wanted = LOUDNESS.get(recipe.group, USUAL_LOUDNESS)
         gains[name] = min(10 ** ((wanted - loudness(data, rate)) / 20), PEAK / peak)
@@ -200,7 +204,8 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
     hz = fft.rfftfreq(len(mono), 1 / rate)
     power = np.abs(fft.rfft(mono)) ** 2
     low = float(power[hz < 200].sum() / (power.sum() + 1e-20))
-    return Measured(problem, np.round(features, 4), round(_pulse(level), 3), round(low, 3), round(full, 3), gains, peaks)
+    return Measured(problem, np.round(features, 4), round(_pulse(level), 3), round(low, 3), round(full, 3), gains, peaks,
+                    lows)
 
 
 def _filled(sound: np.ndarray, rate: int) -> float:

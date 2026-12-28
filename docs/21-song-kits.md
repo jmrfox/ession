@@ -34,9 +34,9 @@ uv run scripts/song_kit.py my_sounds --seed 2
 
 | Option | Meaning |
 | --- | --- |
-| `--sounds 40` | How many sounds, up to 120. Automatic gives 21 for 3 files and 52 for 20. |
+| `--sounds 40` | How many sounds, up to 120. Automatic gives 40 for up to 13 files, 52 for 20, and never more than 60. |
 | `--tempo 140` | The project tempo in beats per minute (BPM). Automatic takes the tempo of the rhythmic recording that is nearest to the others, and prefers to slow the others down. A loop of 80 BPM also fits a project with 160, so the result can be twice or half of what you expect. |
-| `--bars 8` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Single hits and fills are shorter, and sounds that develop last at least 8 bars. |
+| `--bars 4` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Usual is 8. Single hits and fills are shorter, and sounds that break up or turn into another one last at least 8 bars. |
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
 | `--structure breakbeat` | Marks a file whose rhythm is kept (see below). A part of the file name is enough. Repeat the option for more files. |
 | `--groups drums,bass` | Only some groups of sounds (see below). |
@@ -44,12 +44,26 @@ uv run scripts/song_kit.py my_sounds --seed 2
 | `--listen` | Only describes the files. |
 | `--kind "file.wav=tonal"` | Corrects the kind of a file: `loop`, `hit`, `tonal`, `texture` or `changing`. |
 
+## The change halfway
+
+A loop of 8 bars holds 4 bars and their repetition with one small change, so that it does not tire the ear. With `--bars 4` each half has 2 bars, and shorter loops have no change. The seed chooses between these changes, and the list beside the project names the one of each sound under `halfway`:
+
+- **fill:** the end of the last bar becomes a short run of strong places of the loop.
+- **thin:** some weak hits are left out, sometimes in the first half, so that they come in halfway. No loud sound is removed with them, and no silence lasts longer than three beats.
+- **exchange:** one or two pairs of pieces change places.
+- **filter:** the high or the low part of the sound goes away and returns. No strong moment becomes more than 10 decibels quieter.
+- **harshness:** the sound becomes harsher and returns.
+- **gap:** silence of up to one beat before the loop starts again.
+
+The change is measured: the usual difference between the two halves must lie between 1 and 4 decibels, compared in 24 frequency bands for every sixteenth note. Different loops of one kit usually differ by about 10. If a change is too weak or too strong, ession tries another strength and then another change. A sound for which nothing fits is dropped. **Limitation:** these limits are numbers and not the judgement of an ear, so a change can seem too weak or too strong to you.
+
 ## Keeping the rhythm of some recordings
 
 If the hits of a good drum loop are put into a new order, its rhythm often becomes hard to follow. You can therefore mark one or several files as **structural**: `--structure breakbeat --structure drum-loop`, or a tick under **Files that keep their rhythm** on the page. If you mark none, the program names the files with the clearest steady rhythm as a suggestion.
 
 - **What stays.** The hits of a structural recording keep their order and the proportions of their distances in every sound. A bar starts where it starts in the recording. A shorter recording repeats whole, and of a longer one a continuous passage is used. **Limitation:** if the pitch is kept while the speed changes, the calculation can shift the start of a few hits. In a test at 1.27 times the speed, 2 of 24 hits came 9 to 12 milliseconds late. **Limitation:** ession takes the first beat that it finds as the start of a bar. If the recording starts in the middle of a bar, its bars are shifted.
 - **What changes.** The recording is fitted to the project tempo, also at half or double speed. Its sound can become harsher or be filtered, and up to 40 percent of its weakest hits can be left out. Its hits can also be replaced by sounds of another recording at the same times. Two of the *Drums* are planned to stay close to the recording, and the first of them, "as it is", is always in the project.
+- **The second half.** Only the changes *thin*, *filter* and *harshness* are used, because they keep the strong hits, their order and their times. If the recording is long enough and is heard alone, its own next bars are used instead (`goes on` in the list). They may differ by up to 8 decibels from the first half, and the last bar may not be much louder or quieter than the first one. Otherwise the first half repeats with a small change.
 - **What it leads.** In about 70 percent of the plans that need a rhythm, a structural recording gives it: the others play its strong hits, are imprinted by it, or become louder and quieter with it. Several structural recordings share this role. The other plans do without them, for variety.
 - **What it is not used for.** It gives no single hits, fills or bass notes, because its pieces would then be heard in a new order. If you mark every file, the groups that need another recording are therefore left out, and the program says so.
 
@@ -63,8 +77,8 @@ If no tempo is typed, the project takes it from the structural recordings. If th
 | Perc | `percussion` | Short pieces in an even pattern, or in the rhythm of another recording. |
 | Bass | `bass` | Tones moved far down, often distorted. If a pitch was found, it is tuned to a note that all basses share, or to the fifth above it. |
 | Imprint | `imprints` | One recording shaped by the rhythm and tone colour of another ([page 20](20-imprinting.md)). |
-| Pair | `pairs` | A rhythm and a second sound that act on each other ([page 18](18-two-recordings.md)). In many, the second sound is a recording that was moved down by one or two octaves, and the rhythm makes it quieter or louder. They have the same number and the letters *a* and *b*, and stand next to each other. |
-| Texture | `textures` | A sustained sound whose loudness follows a rhythm. In some, the rhythm grows and disappears again. |
+| Pair | `pairs` | A rhythm and a second sound that act on each other ([page 18](18-two-recordings.md)). In many, the second sound is a recording that was moved down by one or two octaves, and the rhythm makes it quieter or louder. It is called "low" only if at least half of its energy is below 200 hertz. They have the same number and the letters *a* and *b*, and stand next to each other. |
+| Texture | `textures` | A sustained sound whose loudness follows a rhythm. |
 | Hit | `hits` | A single sound at the start of a bar. |
 | Change | `changes` | Fills, sounds that rise to a bar line, loops that break up bar by bar and return to order, and loops that turn into another sound and back. |
 
@@ -86,9 +100,9 @@ uv run scripts/song_kit.py --again audio/kits/my_sounds/my_sounds_seed1.json --s
 
 **Listening.** ession measures each file: its hits, its tempo and how certain that is, its pauses, its pitch, its brightness, how long its hits ring on, and how much its tone colour changes. File names are used only for a tempo such as `137 bpm` and for the names of the tracks. From these numbers follow a *kind* and several *roles*, such as "gives the rhythm" or "can be a bass". A kind can be wrong. Then some sounds are less fitting, but the kit still works. Of a file longer than about 56 seconds, one part of 45 seconds is used. The part depends on the seed.
 
-**Planning.** About 1.7 times as many sounds as needed are planned. Recordings are drawn at random, but one that fits a role better, or was used less often, is likelier.
+**Planning.** About twice as many sounds as needed are planned. Recordings are drawn at random, but one that fits a role better, or was used less often, is likelier.
 
-**Dropping.** What is too low to be heard is removed from every finished track, because lowering the pitch can create it. A sound is dropped if it is silent, damaged or close to plain noise, if most of its energy is still below 40 hertz, if it is planned as a bass and less than half of its energy is below 200 hertz, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
+**Dropping.** What is too low to be heard is removed from every finished track, because lowering the pitch can create it. A sound is dropped if it is silent, damaged or close to plain noise, if most of its energy is still below 40 hertz, if it is planned as a bass and less than half of its energy is below 200 hertz, if a whole bar of a loop is empty, if its end does not lead into its start, if no small change halfway can be heard in it, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
 
 **Choosing.** Each sound is described by its balance of low and high frequencies and by its pattern of loudness over the bar. The set grows one by one, always with the sound that differs most from those already in it. A clear pulse and few pauses count in favour, and so does a recording that has not been used yet. Every usable recording gets at least one sound, unless none of its sounds passes the tests or there are fewer places than files. The program says so if that happens.
 

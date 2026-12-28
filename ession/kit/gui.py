@@ -109,8 +109,8 @@ def kit_tab() -> None:
                                  info="0 stays close to the recordings.")
             with gr.Row():
                 tempo = gr.Number(0, minimum=0, label="Tempo (BPM)", min_width=90, info="0 is automatic.")
-                bars = gr.Dropdown([1, 2, 4, 8, 16], value=4, label="Bars", min_width=90,
-                                   info="Usual length.")
+                bars = gr.Dropdown([1, 2, 4, 8, 16], value=8, label="Bars", min_width=90,
+                                   info="Usual length, with a small change halfway.")
                 seed = gr.Number(1, precision=0, minimum=0, label="Seed", min_width=90,
                                  info="Same seed, same set.")
             with gr.Accordion("Which kinds of sounds", open=False):

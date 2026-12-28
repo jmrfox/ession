@@ -730,3 +730,69 @@ def test_the_page_lists_the_files_to_mark(marked, tmp_path):
     gui.run("", [str(marked / "beat one.wav")], "", settings, lambda *_: None, tmp_path)
     (listing,) = (tmp_path / "kit").glob("*.json")
     assert json.loads(listing.read_text(encoding="utf-8"))["structure"] == ["beat one (2).wav"]
+
+
+# ── The change halfway, the names and the number ────────────────
+
+
+@pytest.fixture(scope="module")
+def developed(marked, tmp_path_factory):
+    """A kit of loops with four bars, so that each half has two."""
+    settings = KitSettings(sounds=9, bars=4, workers=1, structure=("uneven",), stems=True,
+                           groups=("drums", "percussion", "bass", "imprints", "pairs", "textures"))
+    return make_kit([marked], tmp_path_factory.mktemp("developed"), settings)
+
+
+def _halves(kit):
+    """For each track: its measurement, and the outlines of its two halves at one level."""
+    from ession.kit.halfway import outline
+    out = []
+    for entry in kit.summary["sounds"]:
+        for title, told in zip(entry["tracks"], entry["halfway"], strict=True):
+            data = Audio.read(kit.stems / f"{title}.wav").data
+            data = np.repeat(data, 2, axis=1)[:, :2] if data.shape[1] == 1 else data
+            data = data / np.sqrt(np.mean(data**2))
+            out.append((entry, told, *(outline(x, RATE, len(data) // entry["bars"]) for x in np.split(data, 2))))
+    return out
+
+
+def test_every_loop_changes_a_little_halfway(developed):
+    from ession.kit.halfway import CHANGES, LARGEST, LARGEST_NEXT, ORDERED, SMALLEST, difference
+    halves = _halves(developed)
+    assert len(halves) >= 9
+    for i, (entry, told, first, second) in enumerate(halves):
+        own = difference(first, second)
+        assert own == pytest.approx(told["decibels"], abs=0.3)
+        assert SMALLEST * 0.8 <= own <= (LARGEST_NEXT if told["change"] == "goes on" else LARGEST) * 1.1
+        assert told["change"] in ({*ORDERED, "goes on"} if "uneven.wav" in entry["sources"] else CHANGES)
+        others = [difference(first, h[2]) for h in halves if h[0] is not entry]
+        assert own < 0.6 * np.median(others)
+
+
+def test_hits_fills_and_loops_that_break_up_stay_as_they_are(heard):
+    planner = Planner(heard, 8, 0.5, 1)
+    recipes = draw_plan(planner, shares(60, tuple(GROUPS)), [])
+    for recipe in recipes:
+        assert ("halfway" in recipe.values) == (recipe.group not in ("hits", "changes"))
+    assert {r.bars for r in recipes if r.group not in ("hits", "changes")} == {8}
+
+
+@pytest.mark.parametrize("pitch, low", [(-24, True), (0, False)])
+def test_a_track_is_called_low_only_if_it_is(workshop, heard, tmp_path, pitch, low):
+    recipe = SOUNDS["pair-opened"].plan(Planner(heard, 2, 0.5, 1))
+    name = recipe.values["heard"][1].removeprefix("low ")
+    recipe.sources[1] = "low tone.flac"
+    recipe.values["semitones"] = pitch
+    recipe.values["start"] = 0.0
+    made = build._attempt(build._MakeJob(1, recipe, str(workshop.folder), 120, RATE, test=False))
+    assert (made.not_low == []) == low
+    summary = {"rate": RATE, "tempo": 120}
+    kit = build._write([(recipe, made)], summary, tmp_path, "x", KitSettings(), heard)
+    (entry,) = kit.summary["sounds"]
+    assert entry["tracks"][1].endswith(f"low {name}") == low and entry["title"].endswith(f"low {name}") == low
+    assert entry["tracks"][1].endswith(name)
+
+
+def test_the_usual_number_of_sounds():
+    assert [KitSettings().count(n) for n in (1, 5, 20, 40)] == [40, 40, 52, 60]
+    assert KitSettings(sounds=7).count(20) == 7 and KitSettings().bars == 8

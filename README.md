@@ -211,7 +211,8 @@ of new sounds from them, and writes one project for Audacity (a free program
 for mixing sound) into `audio/kits/my_sounds/`. The project holds drum loops,
 percussion, bass lines, textures, single hits and transitions, each on a muted
 track of its own. All of them have one tempo and last whole bars, so you can
-move and layer them at once. No setting is needed.
+move and layer them at once. Loops have 8 bars, with a small change halfway. No
+setting is needed.
 `--structure breakbeat` keeps the rhythm of the file with this word in its name
 and lets it lead most other sounds. `--seed 2` makes another set from the same files, and
 `--help` explains the other options. The page in the browser has a tab for this
