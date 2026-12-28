@@ -364,7 +364,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
             heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
             tempo, origin = listen.choose_tempo(heard, s.tempo)
             count = s.count(len(heard))
-            planner = Planner(heard, s.bars, s.wild, s.seed)
+            planner = Planner(heard, s.bars, s.wild, s.seed, tempo=tempo)
             groups = tuple(g for g in s.groups if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items()))
             remarks = _remarks(heard, [g for g in s.groups if g not in groups])
             if not groups:
@@ -377,7 +377,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
             missing = [n for n in needed if not any(n in recipes[i].sources for i in kept)]
             if len(kept) < count or missing:  # a second, smaller round
                 short = Counter(wanted) - Counter(recipes[i].group for i in kept)
-                more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1), dict(short), missing, 2.0, 4)
+                more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1, tempo), dict(short), missing, 2.0, 4)
                 made += _make_all(crew, more, len(recipes), work, tempo, rate, progress, 0.8, 0.93)
                 recipes += more
                 kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)

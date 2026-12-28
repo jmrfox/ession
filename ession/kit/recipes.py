@@ -155,10 +155,11 @@ def unchanged(passage: float, tape: bool = False) -> dict:
 class Planner:
     """Draws recordings and settings for new recipes."""
 
-    def __init__(self, heard: list[Heard], bars: int, wild: float, seed: int, stream: int = 0) -> None:
+    def __init__(self, heard: list[Heard], bars: int, wild: float, seed: int, stream: int = 0,
+                 tempo: float = 120.0) -> None:
         self.heard = {h.name: h for h in heard}
         self.roles = {h.name: h.roles() for h in heard}
-        self.bars, self.wild, self.seed = bars, wild, seed
+        self.bars, self.wild, self.seed, self.tempo = bars, wild, seed, tempo
         self.stream, self.rng = stream, np.random.default_rng([seed, stream])
         self.uses: Counter = Counter()
         self.structure = [h.name for h in heard if h.structure]
@@ -754,8 +755,9 @@ def _leads(p: Planner, maker: str, name: str) -> bool:
     """Whether a recording has enough clear hits for this way of playing. Chords and driving need none."""
     if maker in ("instrument-chords", "instrument-driven"):
         return True
-    shortest = 1.3 * p.bars  # seconds in the loop at 180 beats per minute
-    return p.heard[name].clear_hits * shortest >= 6
+    # The search for hits also hears half a second on both sides of the loop, and needs 4 hits.
+    # The kit can play the recording more slowly than it was, at 0.7 times its speed or more.
+    return p.heard[name].clear_hits * (p.bars * 240 / p.tempo + 1) >= 6
 
 
 def possible_instrument(p: Planner, maker: str, name: str | None) -> bool:

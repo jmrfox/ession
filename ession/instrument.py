@@ -51,6 +51,8 @@ PIERCING = 0.04
 """The largest share of the energy that a narrow range above 1500 hertz may have."""
 DEEP = 0.6
 """The share of the energy that a bass line has below 200 hertz."""
+RISE = 0.001
+"""Seconds in which a strike that was cut out of a recording fades in, so that it does not start with a jump."""
 
 
 # ── Settings ─────────────────────────────────────────────────────
@@ -225,6 +227,19 @@ def _onset(data: np.ndarray, rate: int, first: int, last: int) -> int:
 # ── Rhythm ───────────────────────────────────────────────────────
 
 
+def _strongest(levels: np.ndarray, count: int) -> np.ndarray:
+    """The places of the ``count`` highest levels, in order.
+
+    Levels within 3 decibels of the lowest one that is kept count as nearly
+    equal. They are divided into groups of neighbours, and the highest of each group is kept.
+    """
+    limit = np.sort(levels)[-count]
+    sure = np.flatnonzero(levels > 1.41 * limit)
+    near = np.flatnonzero((levels <= 1.41 * limit) & (levels >= limit / 1.41))
+    groups = np.array_split(near, count - len(sure))
+    return np.sort(np.r_[sure, [group[np.argmax(levels[group])] for group in groups]]).astype(int)
+
+
 @dataclass(frozen=True)
 class Rhythm:
     """When the notes of a loop start, and how strong they are."""
@@ -240,6 +255,8 @@ class Rhythm:
     rate: int
     leader: Audio | None = None
     """The loop that the rhythm was taken from. Its hits then strike the instrument."""
+    bar: int = 0
+    """Samples in a bar of a pattern. 0 if the rhythm comes from a loop."""
 
     @classmethod
     def from_loop(cls, loop: Audio) -> Rhythm:
@@ -295,13 +312,28 @@ class Rhythm:
                 loudest[key] = max(loudest.get(key, 0.0), e.velocity)
             notes = [(start, level, kind) for (start, kind), level in loudest.items()]
         starts, levels, sounds = map(np.array, zip(*sorted(notes)))
-        return cls(starts, levels.astype(float), sounds, bars * STEPS * step, rate)
+        return cls(starts, levels.astype(float), sounds, bars * STEPS * step, rate, bar=STEPS * step)
 
     def thinned(self, share: float) -> Rhythm:
-        """Only the strongest ``share`` of the notes, at their old times."""
+        """Only about ``share`` of the notes, at their old times: the strongest ones.
+
+        Notes of nearly equal strength are thinned evenly over the whole loop.
+        In a pattern, the same places are kept in every bar.
+        """
         if not 0 < share <= 1:
             raise ValueError(f"share must be above 0 and at most 1, not {share}")
-        kept = np.sort(np.argsort(-self.levels, kind="stable")[: max(1, round(share * len(self.starts)))])
+        count = max(1, round(share * len(self.starts)))
+        if not self.bar:
+            kept = _strongest(self.levels, count)
+        else:
+            # A place is a sixteenth note of the bar and one of the three sounds.
+            step = np.round(self.starts * STEPS / self.bar).astype(int) % STEPS
+            _, place = np.unique(3 * step + self.sounds, return_inverse=True)
+            levels = np.bincount(place, self.levels)  # a place that is used in few bars is weak
+            for most in range(1, len(levels) + 1):
+                kept = np.flatnonzero(np.isin(place, _strongest(levels, most)))
+                if len(kept) >= count - self.length / self.bar / 2:
+                    break
         return replace(self, starts=self.starts[kept], levels=self.levels[kept], sounds=self.sounds[kept])
 
     def single(self) -> Rhythm:
@@ -490,6 +522,15 @@ class _Note:
     gain: float
 
 
+def _soft_edges(sound: np.ndarray, rate: int, rise: float = RISE, fall: float = 0.01) -> np.ndarray:
+    """The sound without a jump at its first and its last sample. The times are in seconds."""
+    first, last = (min(len(sound), max(2, round(t * rate))) for t in (rise, fall))
+    out = sound.copy()
+    out[:first] *= np.sin(np.linspace(0, np.pi / 2, first))[:, None] ** 2
+    out[-last:] *= np.cos(np.linspace(0, np.pi / 2, last))[:, None] ** 2
+    return out
+
+
 def _play(notes: Sequence[_Note], length: int, fade: int) -> np.ndarray:
     """Add notes to a loop. Each one first gets the same typical level, and then its ``gain``."""
     out, spectra = np.zeros((length, 2)), {}
@@ -560,7 +601,8 @@ class Instrument:
             strike = part(judgement.hits[number % len(judgement.hits)], 0.15)
             # The hit is known to 0.02 seconds. A note has to start exactly with it.
             first = _onset(strike.data, rate, 0, round(0.025 * rate))
-            strike = Audio(strike.data[first : first + round(0.12 * rate)], rate, 32)
+            # Without soft edges, evening out would turn the jump from the end to the start into a loud click.
+            strike = Audio(_soft_edges(strike.data[first : first + round(0.12 * rate)], rate), rate, 32)
             made.append(Voice(find_modes(part(place, 1.5), 0.0, 1.5, 120, high=15000.0),
                               evened(strike, 0.8).data))
         return cls(made, audio, judgement, rate)
@@ -657,7 +699,7 @@ class Instrument:
         # A long note has a lower typical level than a short one with the same start.
         rings = np.array([len(r) for r in responses])[rhythm.sounds]
         gains = gains / np.sqrt(np.maximum(lengths, rings) / rings)
-        notes = [_Note(int(s), int(n), responses[k], x, g)
+        notes = [_Note(int(s), int(n), responses[k], _soft_edges(x, self.rate), g)
                  for s, n, k, x, g in zip(rhythm.starts, lengths, rhythm.sounds, strikes, gains)]
         ringing = _play(notes, rhythm.length, round(0.01 * self.rate))
         return self._finish(ringing, self._attacks(rhythm, strikes), tone)
@@ -686,6 +728,7 @@ class Instrument:
             if pitch not in responses:
                 modes = _shaped(voice.modes.tuned(ground * 2 ** (pitch / 12)), tone)
                 responses[pitch] = modes.response(self.rate, width=tone.width)
+            strike = _soft_edges(strike, self.rate)
             notes.append(_Note(int(start), int(length), responses[pitch], strike, 0.6 + 0.4 * level))
         ringing = _play(notes, rhythm.length, round(0.02 * self.rate))
         return self._finish(ringing, self._attacks(rhythm, strikes), tone, deep=True)

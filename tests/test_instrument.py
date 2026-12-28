@@ -168,14 +168,33 @@ def test_even_patterns_have_the_wanted_number_of_notes():
 
 def test_thinning_keeps_the_strongest_notes(pattern):
     fewer = pattern.thinned(0.4)
-    assert len(fewer.starts) == round(0.4 * len(pattern.starts))
+    assert len(fewer.starts) == pytest.approx(0.4 * len(pattern.starts), abs=2)
     assert np.isin(fewer.starts, pattern.starts).all()
     assert fewer.levels.min() >= np.median(pattern.levels)
     with pytest.raises(ValueError, match="share"):
         pattern.thinned(0)
 
 
+@pytest.mark.parametrize("bars", [2, 4, 8])
+def test_thinning_leaves_no_bar_empty(bars):
+    """The first bars once kept all notes, and the last ones almost none."""
+    even, led = Rhythm.from_pattern(STEP, bars, SR, 1, "euclid", pulses=7), Rhythm.from_loop(drum_loop(bars=bars))
+    for rhythm, differ in (even, 0), (led, 1):
+        assert np.ptp(np.bincount(rhythm.thinned(0.55).starts // BAR, minlength=bars)) <= differ
+
+
 # ── Playing ──────────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize("way", ["drums", "bass"])
+def test_notes_do_not_start_with_a_jump(way):
+    """The recording ends while it still sounds, which once became a click at the start of every strike."""
+    t = np.arange(SR) / SR
+    ringing = Instrument.from_recording(Audio(0.2 * np.sin(2 * np.pi * 310 * t + 1), SR), SR)
+    rhythm = Rhythm.from_pattern(STEP, 1, SR, 1, "euclid", pulses=3)
+    out = getattr(ringing, way)(rhythm, Tone(roughness=0, attack=0), seed=1).data
+    steps = np.abs(out - np.roll(out, 1, axis=0)).max(axis=1)
+    assert steps[rhythm.starts].max() < 1.2 * np.quantile(steps, 0.99)
 
 
 @pytest.mark.parametrize("way", WAYS)
