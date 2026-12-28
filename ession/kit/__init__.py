@@ -8,11 +8,11 @@ recordings: drum loops, percussion, bass lines, imprints, textures, single
 hits and transitions. See page 21 of the guide.
 """
 
-from ession.kit.build import LAYOUTS, Kit, KitSettings, listen_to, make_again, make_kit
+from ession.kit.build import Kit, KitSettings, listen_to, make_again, make_kit
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Recipe
 
 __all__ = [
-    "GROUPS", "KINDS", "LAYOUTS", "SOUNDS", "Heard", "Kit", "KitSettings", "Recipe", "listen_to",
+    "GROUPS", "KINDS", "SOUNDS", "Heard", "Kit", "KitSettings", "Recipe", "listen_to",
     "make_again", "make_kit",
 ]

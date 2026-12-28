@@ -209,9 +209,9 @@ uv run scripts/song_kit.py my_sounds
 This listens to every sound file in the folder `my_sounds`, makes a varied set
 of new sounds from them, and writes one project for Audacity (a free program
 for mixing sound) into `audio/kits/my_sounds/`. The project holds drum loops,
-percussion, bass lines, textures, single hits and transitions. All of them have
-one tempo and start on a bar line, so you can move and layer them at once. No
-setting is needed. `--seed 2` makes another set from the same files, and
+percussion, bass lines, textures, single hits and transitions, each on a muted
+track of its own. All of them have one tempo and last whole bars, so you can
+move and layer them at once. No setting is needed. `--seed 2` makes another set from the same files, and
 `--help` explains the other options. The page in the browser has a tab for this
 too (see the next section). [Page 21 of the guide](docs/21-song-kits.md)
 explains what is in a kit and how the sounds are chosen.

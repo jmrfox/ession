@@ -38,9 +38,10 @@ KINDS = {
     "changing": "long and changing",
 }
 
-ROLES = ("rhythm", "strike", "bass", "sustained", "variety")
+ROLES = ("rhythm", "strike", "bass", "body", "sustained", "ringing", "variety")
 """rhythm: gives the times. strike: has separate hits. bass: has a pitch.
-sustained: sounds without pauses. variety: contains many different moments."""
+body: has sound above the bass that can be moved down to become a new bass.
+sustained: sounds without pauses. ringing: its hits ring on. variety: contains many different moments."""
 
 WINDOW = 45.0
 """Seconds that are used of a long recording. This limits time and memory."""
@@ -84,6 +85,8 @@ class Heard:
     """Share of the energy below 150 hertz."""
     brightness: float
     """The frequency in hertz that divides the energy, averaged on a pitch scale."""
+    ring: float
+    """Seconds in which a hit fades by 60 decibels, or 0 if no hit fades freely."""
     change: float
     """How much the tone colour changes from moment to moment, from 0 to 1."""
     loud: list[float] = field(default_factory=list)
@@ -107,6 +110,8 @@ class Heard:
             "rhythm": 0.05 + 0.25 * float(self.hits >= 8 and 1 <= self.density <= 14),
             "strike": 0.1 + 0.6 * spread + 0.3 * min(self.density / 4, 1.0),
             "bass": 0.05 + 0.75 * self.clarity * (self.pitch is not None) + 0.2 * self.low,
+            "body": 0.05 + 0.95 * (1 - self.low) * (0.4 + 0.6 * full) * min(self.seconds / 1.5, 1.0),
+            "ringing": 0.02 + 0.98 * float(np.clip((self.ring - 0.5) / 1.0, 0, 1)),
             "sustained": 0.05 + 0.95 * full**2 * min(self.seconds / 4, 1.0),
             "variety": 0.05 + 0.95 * self.change * min(self.seconds / 12, 1.0),
         }
@@ -123,35 +128,66 @@ class Heard:
         return asdict(self)
 
 
+TELLING = frozenset("""
+    accordion alarm ambience ambient amen anvil bagpipe banjo bass bell bells bird birds bongo bowl brass
+    break breakbeat breath breathing brush bubble bus buzz car cello chain chant chime chimes choir chord chords
+    church clap clarinet click clock clap conga cowbell crackle crash crowd cymbal didgeridoo door drill drone drum
+    drums engine feedback fire flute fly footsteps fuzz gamelan gate glass glitch gong grinder
+    guitar hammer harp hat hats hihat hiss horn hum insects kalimba kick kicks lead machine marimba
+    metal mallet motor noise oboe ocean organ pad pads piano pipe pipes pluck printer pulse radio rain rattle
+    rhodes rhythm ride riff rim ring river saw saxophone scrape scream sea shaker singing siren sitar snare
+    snares speech spring springs static steel step steps strings stab sub synth tabla tambourine tape telephone
+    thunder tick tom toms tone traffic train trombone trumpet ukulele vibraphone vinyl violin voice voices
+    water waves whisper whistle wind wood xylophone
+""".split())
+"""Words that say what is heard. They are preferred in the names of the tracks."""
+
+VAGUE = frozenset("""
+    a and as at basically by fake final for free from full fx general heavy hq im improved in industrial into ir is
+    it layer layers lo long loop loops master mic mix mono my new no o of off on one or oneshot part processing
+    recording render sample samples seq sequence session sfx short shot shots side sound sounds stereo take the
+    to track unexpected version wav well with bpm mp3 flac dry wet game old raw edit
+""".split())
+"""Words that say little about the sound. They are used only if nothing else is left."""
+
+
 def _words(name: str) -> list[str]:
-    """The telling words of a file name.
+    """The words of a file name, without those of its folder or its author.
 
     Freesound files are called ``number__user__title``: only the title is
-    kept. Numbers and words such as "bpm" are left out if something remains.
+    kept. Joined words such as ``wapeSynth`` are separated.
     """
-    text = Path(name).stem.split("__")[-1]
-    words = [w for w in re.split(r"[\s_\-.,()\[\]]+", text) if w]
-    plain = [w for w in words if len(w) > 1 and not re.fullmatch(
-        r"\d+|bpm|\d+bpm|wav|loops?|sounds?|the|of|with|and|one", w, re.IGNORECASE)]
+    text = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", Path(name).stem.split("__")[-1])
+    words = [w for w in re.split(r"[\s_\-.,()\[\]+&]+", text) if w]
+    plain = [w for w in words if len(w) > 1 and not re.fullmatch(r"\d+(bpm)?", w, re.IGNORECASE)]
     return plain or words or ["sound"]
 
 
 def short_names(names: Iterable[str], longest: int = 16) -> dict[str, str]:
     """A short name for every file, for the names of the tracks.
 
-    Words that many of the files share tell nothing, so they are left out
-    where another word remains. Files that would still have equal names get a number.
+    At most two words are used, in their original order: first those that
+    name a sound (:data:`TELLING`), then others, and vague ones
+    (:data:`VAGUE`) only if there is nothing else. A word that many of the
+    files share tells nothing either. Files with equal names get a number.
     """
     words = {name: _words(name) for name in names}
-    count = Counter(w.lower() for own in words.values() for w in set(own))
+    count = Counter(w for own in words.values() for w in {w.lower() for w in own})
     out: dict[str, str] = {}
     for name, own in words.items():
-        telling = [w for w in own if count[w.lower()] < max(3, len(words) / 5)] or own
-        text = telling[0][:longest]
-        for word in telling[1:]:
-            if len(text) + 1 + len(word) > longest:
-                break
-            text = f"{text} {word}"
+        def rank(place: int) -> tuple[int, int]:
+            word = own[place].lower()
+            shared = count[word] >= max(3, len(words) / 4)
+            return (2 if word in VAGUE or shared else 0 if word in TELLING else 1), place
+
+        order = sorted(range(len(own)), key=rank)
+        chosen = [order[0]]
+        for place in order[1:]:
+            size = sum(len(own[i]) + 1 for i in chosen) + len(own[place])
+            if len(chosen) < 2 and rank(place)[0] < 2 and size <= longest \
+                    and own[place].lower() != own[order[0]].lower():
+                chosen.append(place)
+        text = " ".join(own[i] for i in sorted(chosen))[:longest]
         plain, number = text, 2
         while text in out.values():
             text, number = f"{plain[:longest - 3]} {number}", number + 1
@@ -334,10 +370,42 @@ def describe(material: Material, name: str, path: str | Path, start: float = 0.0
         name, str(path), found, start, round(seconds, 3), round(whole, 3), timing,
         material.tempo, round(certainty, 3), material.tempo_origin, hits, round(pauses, 3),
         round(decay, 2), round(clarity, 3), None if pitch is None else round(pitch, 2),
-        round(float(share[hz[audible] < 150].sum()), 3), round(brightness, 1), round(change, 3),
+        round(float(share[hz[audible] < 150].sum()), 3), round(brightness, 1),
+        round(ring_time(mono, rate), 2), round(change, 3),
         [round(p * BLOCK, 2) for p in places], short_names([name])[name], kind is not None,
         {k: v for k, v in material.audio.metadata.items() if k in ("artist", "title", "comment")},
     )
+
+
+def ring_time(mono: np.ndarray, rate: int) -> float:
+    """How long the hits of a recording ring on: the seconds in which they fade by 60 decibels.
+
+    After each clear rise in level, a straight line is laid through the
+    decibels until the next rise. The result is the middle one of the ten strongest
+    hits. A sound that does not fade, such as a drone, has 0.
+    """
+    block = max(1, round(0.01 * rate))
+    count = len(mono) // block
+    if count < 20:
+        return 0.0
+    level = 10 * np.log10((mono[: count * block].reshape(count, block) ** 2).mean(axis=1) + 1e-12)
+    level = np.concatenate([np.full(6, level.max() - 60), np.maximum(level - level.max(), -60)
+                            + level.max()])  # silence before the start lets a first hit count
+    top = level.max()
+    peaks = [i for i in range(6, len(level) - 8)
+             if level[i] > top - 25 and level[i] == level[max(0, i - 5) : i + 6].max()
+             and level[i] - level[i - 6 : i].min() > 9]
+    found = []
+    for i in sorted(peaks, key=lambda i: -level[i])[:10]:
+        later = level[i : i + 150]
+        lowest = np.minimum.accumulate(later)
+        ends = np.flatnonzero((later > lowest + 6) | (later < top - 50))
+        part = later[: ends[0] if len(ends) else len(later)]
+        if len(part) >= 8:
+            slope = np.polyfit(np.arange(len(part)) * 0.01, part, 1)[0]
+            fell = part[0] - part[-1]
+            found.append(min(60 / -slope, 10.0) if slope < -3 and fell > 4 else 0.0)
+    return float(np.median(found)) if found else 0.0
 
 
 def guess_kind(seconds: float, hits: int, tempo: float | None, certainty: float, pauses: float,
@@ -345,7 +413,7 @@ def guess_kind(seconds: float, hits: int, tempo: float | None, certainty: float,
     """One word for a recording (:data:`KINDS`)."""
     if tempo and certainty >= 0.4 and hits >= 4:
         return "loop"
-    if seconds <= 8 and hits <= 3 and decay >= 6:
+    if seconds < 1 or seconds <= 8 and hits <= 3 and decay >= 6:
         return "hit"
     if clarity >= 0.45:
         return "tonal"

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import gradio as gr
 
-from ession.kit.build import LAYOUTS, MOST_SOUNDS, KitSettings, listen_to, make_kit
+from ession.kit.build import MOST_SOUNDS, KitSettings, listen_to, make_kit
 from ession.kit.cli import PROJECT, project_name, report
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS
@@ -62,7 +62,7 @@ def run(folder: str, files: list[str] | None, name: str, settings: KitSettings,
     lines += report(kit.summary)
     if kit.stems:
         lines.append(f"WAV files: `{kit.stems}`")
-    rows = [[s["start_bar"], s["bars"], ", ".join(s["tracks"]), ", ".join(s["sources"])]
+    rows = [[s["bars"], ", ".join(s["tracks"]), ", ".join(s["sources"])]
             for s in kit.summary["sounds"]]
     return "\n\n".join(lines), rows
 
@@ -71,8 +71,9 @@ def kit_tab() -> None:
     """Draw the tab and join its parts."""
     gr.Markdown(
         "Choose a folder or drop sound files, and press the button. You get **one Audacity project** "
-        "with many different sounds, all made from your recordings and all at one tempo. Every track "
-        "starts on a bar line and repeats without a gap. No other setting is needed."
+        "with many different sounds, all made from your recordings and all at one tempo. Each sound has "
+        "its own track, starts at time 0 and repeats without a gap. All tracks are muted, so release "
+        "the mute button of those that you want to hear. No other setting is needed."
     )
     corrections = gr.State({})
     with gr.Row():
@@ -98,12 +99,10 @@ def kit_tab() -> None:
                     value=list(GROUPS), show_label=False)
             with gr.Accordion("Project file", open=False):
                 name = gr.Textbox(label="Name", placeholder="The name of the folder")
-                layout = gr.Radio([(text, key) for key, text in LAYOUTS.items()], value="tour",
-                                  label="Where the sounds are placed")
                 stems = gr.Checkbox(False, label="Also write every track as a WAV file")
         with gr.Column(scale=2, min_width=480):
             status = gr.Markdown("The result is shown here.")
-            made = gr.Dataframe(headers=["Bar", "Bars", "Tracks", "Made from"], interactive=False,
+            made = gr.Dataframe(headers=["Bars", "Tracks", "Made from"], interactive=False,
                                 label="Sounds", wrap=True)
             with gr.Accordion("What ession hears in the files (optional)", open=False):
                 gr.Markdown(
@@ -117,11 +116,11 @@ def kit_tab() -> None:
                                        label="Its real kind", min_width=160)
                     correct_button = gr.Button("Correct it", min_width=100)
 
-    controls = [corrections, sounds, wild, tempo, bars, seed, groups, layout, stems]
+    controls = [corrections, sounds, wild, tempo, bars, seed, groups, stems]
 
-    def read(kinds, sounds, wild, tempo, bars, seed, groups, layout, stems):
+    def read(kinds, sounds, wild, tempo, bars, seed, groups, stems):
         return KitSettings(float(tempo) if tempo else None, int(sounds), int(bars), float(wild), int(seed or 0),
-                           tuple(g for g in GROUPS if g in groups), layout, bool(stems), dict(kinds))
+                           tuple(g for g in GROUPS if g in groups), bool(stems), dict(kinds))
 
     def make(folder, files, name, *values, progress=gr.Progress()):
         with explained():

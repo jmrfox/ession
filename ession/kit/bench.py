@@ -88,9 +88,20 @@ class Bench:
                 return folded(pickle.load(file), self.tempo)  # written by this program itself
         return self._keep(("material", name), read)
 
-    def pieces(self, name: str, settings: RecordingSettings | SliceSettings, seed: int) -> PieceSet:
-        key = ("pieces", name, repr(settings.cut), seed if settings.cut.method == "grains" else 0)
-        return self._keep(key, lambda: cut(self.material(name), settings.cut, seed))
+    def pieces(self, name: str, settings: RecordingSettings | SliceSettings, seed: int, slow: int = 1) -> PieceSet:
+        """The pieces of a recording. ``slow`` 2 reads its tempo as double, so that it is played
+        at half speed."""
+        def make():
+            material = self.material(name)
+            if slow > 1 and material.tempo:
+                beats = material.beats
+                if beats is not None:  # beats between those that were found
+                    places = np.arange((len(beats) - 1) * slow + 1) / slow
+                    beats = np.interp(places, np.arange(len(beats)), beats).astype(beats.dtype)
+                material = replace(material, tempo=material.tempo * slow, beats=beats)
+            return cut(material, settings.cut, seed)
+        key = ("pieces", name, repr(settings.cut), slow, seed if settings.cut.method == "grains" else 0)
+        return self._keep(key, make)
 
     def slice_settings(self, values: dict, bars: int, seed: int) -> SliceSettings:
         out = SliceSettings(tempo=self.tempo, bars=bars, variations=1, seed=seed)
@@ -100,10 +111,10 @@ class Bench:
 
     # The sounds
 
-    def track(self, name: str, values: dict, bars: int, seed: int) -> np.ndarray:
+    def track(self, name: str, values: dict, bars: int, seed: int, slow: int = 1) -> np.ndarray:
         """One recording, cut, ordered and treated."""
         settings = self.slice_settings(values, bars, seed)
-        return render(self.pieces(name, settings, seed), settings).mix
+        return render(self.pieces(name, settings, seed, slow), settings).mix
 
     def interact(self, names: list[str], own: list[dict], between: dict, bars: int, seed: int) -> list[np.ndarray]:
         """Recordings that act on each other: one track for each."""

@@ -6,7 +6,7 @@ Previous: [Imprinting](20-imprinting.md) · [Index](README.md)
 
 A **song kit** is one Audacity project with many different sounds, made from a folder of your own recordings. You choose the folder and press one button. Then you open the project, and build a song from what you like. You do not have to tune anything, because ession makes more sounds than it needs, drops the bad ones and keeps a varied set.
 
-All sounds have one tempo and one sample rate. Every track starts on a bar line and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Nothing is added that does not come from your recordings.
+All sounds have one tempo and one sample rate. Every track starts at time 0 and lasts a whole number of bars, so you can move it, copy it and put tracks on top of each other at once. Loops repeat without a gap. Nothing is added that does not come from your recordings.
 
 ## Making one
 
@@ -37,7 +37,6 @@ uv run scripts/song_kit.py my_sounds --seed 2
 | `--bars 8` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Single hits and fills are shorter, and sounds that develop last at least 8 bars. |
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
 | `--groups drums,bass` | Only some groups of sounds (see below). |
-| `--layout start` | Puts everything at the start, muted, instead of one after another. |
 | `--stems` | Also writes every track as a WAV file. |
 | `--listen` | Only describes the files. |
 | `--kind "file.wav=tonal"` | Corrects the kind of a file: `loop`, `hit`, `tonal`, `texture` or `changing`. |
@@ -46,16 +45,16 @@ uv run scripts/song_kit.py my_sounds --seed 2
 
 | Name of the tracks | Group | What it is |
 | --- | --- | --- |
-| Drums | `drums` | A rhythmic recording in a new order, or rebuilt from pieces of another one. |
+| Drums | `drums` | A rhythmic recording in a new order, at half speed and lower, or rebuilt from pieces of another one. |
 | Perc | `percussion` | Short pieces in an even pattern, or in the rhythm of another recording. |
 | Bass | `bass` | Tones moved far down, often distorted. If a pitch was found, it is tuned to a note that all basses share, or to the fifth above it. |
 | Imprint | `imprints` | One recording shaped by the rhythm and tone colour of another ([page 20](20-imprinting.md)). |
-| Pair | `pairs` | Two tracks that act on each other ([page 18](18-two-recordings.md)). They have the same number and the letters *a* and *b*, and start at the same time. |
+| Pair | `pairs` | A rhythm and a second sound that act on each other ([page 18](18-two-recordings.md)). In many, the second sound is a recording that was moved down by one or two octaves, and the rhythm makes it quieter or louder. They have the same number and the letters *a* and *b*, and stand next to each other. |
 | Texture | `textures` | A sustained sound whose loudness follows a rhythm. In some, the rhythm grows and disappears again. |
 | Hit | `hits` | A single sound at the start of a bar. |
 | Change | `changes` | Fills, sounds that rise to a bar line, loops that break up bar by bar and return to order, and loops that turn into another sound and back. |
 
-The groups follow each other in time, with an empty bar between them, so pressing play gives a tour of all sounds. The credits of your recordings are in the metadata of the project.
+**Every sound starts at time 0 on its own track, and all tracks are muted**, because all of them at once would be far too loud. Release the mute button of the tracks that you want to hear, or press the solo button to hear one alone. The tracks are sorted by group and numbered within it. The credits of your recordings are in the metadata of the project.
 
 Every track is set to a similar loudness, and no sample is higher than 2 decibels below the largest possible value. **Limitation:** several tracks at once can still be too loud together, so lower them in Audacity. The two tracks of a pair are set separately, so their balance is yours to choose.
 
@@ -71,13 +70,13 @@ uv run scripts/song_kit.py --again audio/kits/my_sounds/my_sounds_seed1.json --s
 
 ## How it works
 
-**Listening.** ession measures each file: its hits, its tempo and how certain that is, its pauses, its pitch, its brightness, and how much its tone colour changes. File names are used only for a tempo such as `137 bpm` and for the names of the tracks. From these numbers follow a *kind* and several *roles*, such as "gives the rhythm" or "can be a bass". A kind can be wrong. Then some sounds are less fitting, but the kit still works. Of a file longer than about 56 seconds, one part of 45 seconds is used. The part depends on the seed.
+**Listening.** ession measures each file: its hits, its tempo and how certain that is, its pauses, its pitch, its brightness, how long its hits ring on, and how much its tone colour changes. File names are used only for a tempo such as `137 bpm` and for the names of the tracks. From these numbers follow a *kind* and several *roles*, such as "gives the rhythm" or "can be a bass". A kind can be wrong. Then some sounds are less fitting, but the kit still works. Of a file longer than about 56 seconds, one part of 45 seconds is used. The part depends on the seed.
 
 **Planning.** About 1.7 times as many sounds as needed are planned. Recordings are drawn at random, but one that fits a role better, or was used less often, is likelier.
 
 **Dropping.** A sound is dropped if it is silent, damaged or close to plain noise, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
 
-**Choosing.** Each sound is described by its balance of low and high frequencies and by its pattern of loudness over the bar. The set grows one by one, always with the sound that differs most from those already in it. A clear pulse counts in favour, and so does a recording that has not been used yet. Every usable recording gets at least one sound, unless none of its sounds passes the tests or there are fewer places than files. The program says so if that happens.
+**Choosing.** Each sound is described by its balance of low and high frequencies and by its pattern of loudness over the bar. The set grows one by one, always with the sound that differs most from those already in it. A clear pulse and few pauses count in favour, and so does a recording that has not been used yet. Every usable recording gets at least one sound, unless none of its sounds passes the tests or there are fewer places than files. The program says so if that happens.
 
 ## Order that breaks up and returns
 
@@ -96,4 +95,4 @@ if __name__ == "__main__":  # needed because several processes work at once
     print(kit.project, len(kit.summary["sounds"]))
 ```
 
-To add another kind of sound, write a function that plans it and one that makes it, and register them in `ession/kit/recipes.py`. The planning, testing, choosing and writing then include it.
+To add another kind of sound, write a function that plans it and one that makes it, and register them in `ession/kit/recipes.py`. The table `MIX` in that file says how often each kind of sound occurs and which recordings fit it. The planning, testing, choosing and writing then include it.

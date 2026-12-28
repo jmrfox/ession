@@ -21,7 +21,7 @@ from scipy import fft
 from scipy.signal import resample_poly
 
 from ession.circular import filter_loop
-from ession.kit.recipes import Recipe
+from ession.kit.recipes import MIX, Recipe
 from ession.looplab.analysis import spectral_flatness
 
 LOUDNESS = {"textures": -23.0, "hits": -17.0}
@@ -55,6 +55,8 @@ class Measured:
     """How far the loudness follows a regular beat, from 0 to 1."""
     low: float
     """Share of the energy below 200 hertz."""
+    full: float
+    """Share of the time in which something is clearly heard."""
     gains: dict[str, float]
     """For each track, the factor that gives it its final level."""
     peaks: dict[str, float]
@@ -135,7 +137,7 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
         gains[name] = min(10 ** ((wanted - loudness(data, rate)) / 20), PEAK / peak)
         peaks[name] = round(peak * gains[name], 4)
     if problem:
-        return Measured(problem, np.zeros(1), 0.0, 0.0, gains, peaks)
+        return Measured(problem, np.zeros(1), 0.0, 0.0, 0.0, gains, peaks)
     whole = sum(data * gains[name] for name, data in tracks.items())
     mono = whole.mean(axis=1)
     if np.sum(mono**2) < 1e-3 * np.sum(whole**2):
@@ -144,10 +146,11 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
     grid, outline = _levels(mono, rate, bar)
     total = grid.sum(axis=0)
     level = 10 * np.log10(total / total.max() + 1e-6)
+    full = _filled(whole, rate)
     if recipe.group not in ("hits", "changes"):
         heard = level > -30
         whole_bars = [heard[i : i + 16].any() for i in range(0, len(heard) - 15, 16)]
-        if np.mean(heard) < 0.1 or not all(whole_bars):
+        if full < 0.2 or not all(whole_bars):
             problem = "too little is heard in it"
     spread = float(np.std(np.maximum(level, -40)))
     if spectral_flatness(whole, rate) > NOISE and spread < 6:
@@ -172,7 +175,14 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
     hz = fft.rfftfreq(len(mono), 1 / rate)
     power = np.abs(fft.rfft(mono)) ** 2
     low = float(power[hz < 200].sum() / (power.sum() + 1e-20))
-    return Measured(problem, np.round(features, 4), round(_pulse(level), 3), round(low, 3), gains, peaks)
+    return Measured(problem, np.round(features, 4), round(_pulse(level), 3), round(low, 3), round(full, 3), gains, peaks)
+
+
+def _filled(sound: np.ndarray, rate: int) -> float:
+    """The share of blocks of 20 milliseconds within 35 decibels of the loudest one."""
+    width = max(1, rate // 50)
+    power = np.mean(sound[: len(sound) // width * width] ** 2, axis=1).reshape(-1, width).mean(axis=1)
+    return float(np.mean(power > power.max() * 10**-3.5))
 
 
 def _pulse(level: np.ndarray) -> float:
@@ -210,16 +220,18 @@ def _part(sound: np.ndarray, source: np.ndarray) -> float:
 
 
 def quality(recipe: Recipe, m: Measured) -> float:
-    """A preference between candidates that passed, from about 0.5 to 1.
+    """A preference between candidates that passed, from about 0.2 to 1.
 
-    A clear pulse is preferred, except in single hits and swells, and a bass
-    should be deep.
+    A clear pulse and few pauses are preferred, except in single hits,
+    fills and swells, and a bass should be deep.
     """
     if recipe.group == "hits" or recipe.maker in ("swell", "fill"):
         return 0.85
     if recipe.group == "bass":
-        return 0.45 + 0.25 * m.pulse + 0.3 * min(1.0, 1.5 * m.low)
-    return 0.6 + 0.4 * m.pulse
+        value = 0.45 + 0.25 * m.pulse + 0.3 * min(1.0, 1.5 * m.low)
+    else:
+        value = 0.6 + 0.4 * m.pulse
+    return value * (0.4 + 0.6 * min(1.0, m.full / 0.7))
 
 
 def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, int],
@@ -229,7 +241,8 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
     The set grows one by one. The next sound is the one that differs most
     from its nearest neighbour in the set, weighted with its quality. A
     recording that is not used yet counts more, and one that was used often counts
-    less. The group that is most behind its share chooses next.
+    less. The group that is most behind its share chooses next, and inside a
+    group a kind of sound that has filled its own share waits for the others.
     """
     dropped = {i: m.problem for i, m in enumerate(measured) if m.problem}
     left = [i for i in range(len(recipes)) if i not in dropped]
@@ -243,11 +256,18 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
     def have(group: str) -> int:
         return sum(recipes[i].group == group for i in kept)
 
+    def room(maker: str) -> int:
+        """How many sounds of one kind its group takes at first."""
+        group = MIX[maker].group
+        total = sum(part.share for part in MIX.values() if part.group == group)
+        return max(1, round(wanted.get(group, 0) * MIX[maker].share / total))
+
     def value(i: int) -> tuple[float, int]:
         used = [uses[s] for s in set(recipes[i].sources)]
         fresh = 1 + sum(u == 0 for u in used)
         tired = 1 / (1 + (max(used) / fair) ** 2)
-        return round(min(distance[i], 2.0) * quality(recipes[i], measured[i]) * fresh * tired, 6), -i
+        full = 0.2 if sum(recipes[k].maker == recipes[i].maker for k in kept) >= room(recipes[i].maker) else 1
+        return round(min(distance[i], 2.0) * quality(recipes[i], measured[i]) * fresh * tired * full, 6), -i
 
     def take(i: int) -> None:
         kept.append(i)

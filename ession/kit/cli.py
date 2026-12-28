@@ -27,7 +27,7 @@ from pathlib import Path
 
 import soundfile as sf
 
-from ession.kit.build import LAYOUTS, KitSettings, listen_to, make_again, make_kit
+from ession.kit.build import KitSettings, listen_to, make_again, make_kit
 from ession.kit.listen import KINDS
 from ession.kit.recipes import GROUPS
 
@@ -49,8 +49,6 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add("--bars", type=int, default=4, choices=(1, 2, 4, 8, 16), help="Usual length of a loop (default 4)")
     add("--wild", type=float, default=0.5, help="0 stays close to the recordings, 1 changes them strongly (default 0.5)")
     add("--groups", default="", metavar="A,B", help=f"Only these kinds of sounds: {', '.join(GROUPS)}")
-    add("--layout", choices=LAYOUTS, default="tour",
-        help="tour: one after another. start: everything at the start, muted (default: tour)")
     add("--stems", action="store_true", help="Also write every track as a WAV file")
     add("--kind", action="append", default=[], metavar="FILE=KIND",
         help=f"Correct the kind of a file (can be repeated). Kinds: {', '.join(KINDS)}")
@@ -130,7 +128,7 @@ def main(argv: list[str] | None = None) -> int:
             settings = KitSettings(
                 tempo=args.tempo, sounds=int(args.sounds or 0), bars=args.bars, wild=args.wild, seed=args.seed,
                 groups=tuple(g.strip() for g in args.groups.split(",") if g.strip()) or tuple(GROUPS),
-                layout=args.layout, stems=args.stems, kinds=_pairs(args.kind, "--kind"), workers=args.workers)
+                stems=args.stems, kinds=_pairs(args.kind, "--kind"), workers=args.workers)
             if args.listen:
                 for line in describe(*listen_to(args.places, settings, progress)):
                     log.info("%s", line)

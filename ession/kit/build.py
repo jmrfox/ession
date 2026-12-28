@@ -33,10 +33,6 @@ from ession.kit.choose import Measured, choose, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
-LAYOUTS = {
-    "tour": "One after another in time, so that pressing play gives a tour of all sounds",
-    "start": "Everything at the start, muted",
-}
 MOST_SOUNDS = 120
 """The largest number of sounds in one project."""
 
@@ -66,7 +62,6 @@ class KitSettings:
     seed: int = 1
     """Another seed gives another set. The same seed gives the same set."""
     groups: tuple[str, ...] = tuple(GROUPS)
-    layout: str = "tour"
     stems: bool = False
     """Also write every track as a WAV file."""
     kinds: dict[str, str] = field(default_factory=dict)
@@ -87,8 +82,6 @@ class KitSettings:
             raise ValueError("The seed must be 0 or a positive whole number.")
         if not self.groups or set(self.groups) - set(GROUPS):
             raise ValueError(f"Choose at least one kind of sound from {tuple(GROUPS)}")
-        if self.layout not in LAYOUTS:
-            raise ValueError(f"The layout must be one of {tuple(LAYOUTS)}")
         if wrong := set(self.kinds.values()) - set(KINDS):
             raise ValueError(f"{sorted(wrong)} is not a kind of recording. Use one of {tuple(KINDS)}")
         if self.workers < 0:
@@ -146,7 +139,7 @@ def _hear(job: _HearJob) -> Heard | str:
         np.save(Path(job.folder) / f"{job.name}.slow.npy", slow_copy(material.mono, job.rate))
         return heard
     except Exception as err:  # one bad file must not stop the others
-        return str(err) or repr(err)
+        return str(err).rstrip(".") or repr(err)
 
 
 def _make(job: _MakeJob) -> _Made:
@@ -364,7 +357,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
 
 def _choose(recipes, made, wanted, needed):
     empty = np.zeros(1)
-    measured = [m.measured or Measured(m.problem, empty, 0, 0, {}, {}) for m in made]
+    measured = [m.measured or Measured(m.problem, empty, 0, 0, 0, {}, {}) for m in made]
     return choose(recipes, measured, wanted, needed)
 
 
@@ -378,29 +371,31 @@ def _free(folder: Path, stem: str) -> str:
 
 def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: str, s: KitSettings,
            heard: list[Heard]) -> Kit:
-    """Write the project, the list and the stems. Sounds of a group stay together."""
+    """Write the project, the list and the stems.
+
+    Every track starts at time 0 and is muted, because all of them at once
+    would be far too loud. The order and the numbers in the names show what
+    belongs together.
+    """
     out.mkdir(parents=True, exist_ok=True)
     stem = _free(out, stem)
     rate = summary["rate"]
     step = round(15 * rate / summary["tempo"])
-    bar, exact = 16 * step, 15 * rate / step
+    exact = 15 * rate / step
     order = list(GROUPS)
     chosen = sorted(chosen, key=lambda c: (order.index(c[0].group), c[0].maker, c[0].title))
     credit = {h.name: h.credit.get("comment") or " by ".join(
         x for x in (h.credit.get("title") or h.name, h.credit.get("artist")) if x) for h in heard}
-    tracks, sounds, at, group, number = [], [], 0, None, 0
+    tracks, sounds, numbers = [], [], Counter()
     stems = out / f"{stem}_stems"
     for position, (recipe, made) in enumerate(chosen, 1):
-        if recipe.group != group:
-            at += group is not None  # an empty bar between two groups
-            group, number = recipe.group, 0
-        number += 1
+        group = recipe.group
+        numbers[group] += 1
         own = []
         for i, (part, file) in enumerate(made.files.items()):
             letter = "abcdefgh"[i] if len(made.files) > 1 else ""
-            title = f"{GROUPS[group][0]} {number:02d}{letter} {part or recipe.title}"[:48]
-            start = at * bar / rate if s.layout == "tour" else 0.0
-            tracks.append(Track(title, file, start=start, muted=s.layout == "start"))
+            title = f"{GROUPS[group][0]} {numbers[group]:02d}{letter} {part or recipe.title}"[:48]
+            tracks.append(Track(title, file, muted=True))
             own.append(title)
             if s.stems:
                 audio = Audio.read(file)
@@ -409,14 +404,12 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
                     dict.fromkeys(credit[n] for n in recipe.sources))}
                 audio.write(stems / f"{title.replace('/', '-')}.wav")
         m = made.measured
-        sounds.append({"number": position, "tracks": own, "start_bar": at + 1 if s.layout == "tour" else 1,
-                       "pulse": m.pulse, "low_share": m.low, "peaks": list(m.peaks.values()), **recipe.as_dict()})
-        at += recipe.bars
+        sounds.append({"number": position, "tracks": own, "pulse": m.pulse, "low_share": m.low, "filled": m.full, "peaks": list(m.peaks.values()), **recipe.as_dict()})
     used = [n for n in credit if any(n in recipe.sources for recipe, _ in chosen)]
     tags = {"title": f"{stem} ({exact:.4f} BPM)", "comment": "Made from: " + "; ".join(credit[n] for n in used)}
     project = write_project(out / f"{stem}{EXTENSION}", tracks, exact, rate, tags)
     summary |= {"tempo_exact": exact, "project": project.name, "tracks": len(tracks),
-                "bars_in_total": at, "megabytes": round(project.stat().st_size / 1e6, 1), "sounds": sounds}
+                "megabytes": round(project.stat().st_size / 1e6, 1), "sounds": sounds}
     listing = out / f"{stem}.json"
     listing.write_text(json.dumps(summary, indent=1), encoding="utf-8")
     return Kit(project, listing, stems if s.stems else None, summary)

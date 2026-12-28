@@ -15,9 +15,9 @@ from ession.audio import Audio
 from ession.kit import GROUPS, SOUNDS, KitSettings, Recipe, build, make_again, make_kit
 from ession.kit import listen as hearing
 from ession.kit.bench import Bench
-from ession.kit.choose import Measured, choose, likeness, measure
+from ession.kit.choose import Measured, choose, likeness, measure, quality
 from ession.kit.cli import main
-from ession.kit.recipes import Planner, draw_plan, shares
+from ession.kit.recipes import MIX, Planner, draw_plan, shares
 
 RATE = 44100
 
@@ -141,9 +141,10 @@ def test_inaudible_movement_is_removed(tmp_path):
 
 
 def test_short_names_leave_out_what_many_files_share():
-    names = hearing.short_names(["1__a__industrial-drone-99.wav", "2__b__industrial-kick.wav",
-                                 "3__c__industrial-bell.wav", "100-bpm-loop.wav", "drone.wav"])
-    assert list(names.values()) == ["drone", "kick", "bell", "100 bpm loop", "drone 2"]
+    names = hearing.short_names(["1__a__dusty-drone-99.wav", "2__b__dusty-kick.wav", "3__c__dusty-bell.wav",
+                                 "drone.wav", "4__d__general-metal-hall-with-a-warning-alarm.wav",
+                                 "fake guitar one shot.wav", "sample 7.wav", "myOldSynth.flac"])
+    assert list(names.values()) == ["drone", "kick", "bell", "drone 2", "metal alarm", "guitar", "sample", "Synth"]
 
 
 def test_the_tempo_fits_most_loops():
@@ -168,19 +169,17 @@ def test_the_project_holds_what_the_list_says(kit):
     assert json.loads(kit.listing.read_text(encoding="utf-8")) == kit.summary
 
 
-def test_every_track_starts_on_a_bar_and_lasts_whole_bars(kit):
+def test_every_track_starts_at_zero_is_muted_and_lasts_whole_bars(kit):
     project = read_project(kit.project)
     rate = project["rate"]
     bar = round(rate * 240 / project["tempo"])
     tracks = iter(project["tracks"])
-    end = 0
     for entry in kit.summary["sounds"]:
         for _ in entry["tracks"]:
-            (clip,) = next(tracks)["clips"]
-            start = round(clip["offset"] * rate)
-            assert start == (entry["start_bar"] - 1) * bar >= end
+            track = next(tracks)
+            (clip,) = track["clips"]
+            assert track["mute"] and clip["offset"] == 0
             assert len(clip["data"]) == entry["bars"] * bar
-        end = start + len(clip["data"])
     groups = [s["group"] for s in kit.summary["sounds"]]
     assert groups == sorted(groups, key=list(GROUPS).index)
 
@@ -219,11 +218,9 @@ def test_the_same_seed_gives_the_same_set_and_another_seed_another(kit, sounds, 
     same = make_kit([sounds], tmp_path, KitSettings(**SETTINGS), name="a")
     assert [s["tracks"] for s in same.summary["sounds"]] == [s["tracks"] for s in kit.summary["sounds"]]
     assert all(np.array_equal(a, b) for a, b in zip(content(same), content(kit), strict=True))
-    other = make_kit([sounds], tmp_path, KitSettings(sounds=3, bars=1, workers=1, seed=2, layout="start"), name="a")
+    other = make_kit([sounds], tmp_path, KitSettings(sounds=3, bars=1, workers=1, seed=2), name="a")
     seeds = {(s["maker"], s["seed"]) for s in kit.summary["sounds"]}
     assert not seeds & {(s["maker"], s["seed"]) for s in other.summary["sounds"]}
-    tracks = read_project(other.project)["tracks"]
-    assert all(t["mute"] and t["clips"][0]["offset"] == 0 for t in tracks)
 
 
 def test_a_sound_can_be_made_again_or_varied(kit, tmp_path):
@@ -274,7 +271,7 @@ def test_places_without_usable_sound(tmp_path):
 
 
 @pytest.mark.parametrize("wrong", [
-    {"sounds": 1000}, {"bars": 3}, {"wild": 2}, {"tempo": 5}, {"groups": ()}, {"layout": "x"}, {"kinds": {"a": "b"}},
+    {"sounds": 1000}, {"bars": 3}, {"wild": 2}, {"tempo": 5}, {"groups": ()}, {"kinds": {"a": "b"}},
 ])
 def test_wrong_settings_are_explained(wrong):
     with pytest.raises(ValueError):
@@ -290,6 +287,11 @@ def workshop(sounds, heard, tmp_path_factory):
     for h in heard:
         assert not isinstance(build._hear(build._HearJob(h.name, h.path, str(folder), RATE, [0])), str)
     return Bench(folder, 120, RATE)
+
+
+def test_every_kind_of_sound_has_a_place_in_the_mix():
+    assert set(MIX) == set(SOUNDS) and {part.group for part in MIX.values()} == set(GROUPS)
+    assert {part.role for part in MIX.values()} <= set(hearing.ROLES)
 
 
 @pytest.mark.parametrize("name", list(SOUNDS))
@@ -353,13 +355,52 @@ def test_likeness_finds_a_passage():
 
 def test_the_set_is_varied_and_without_twins():
     def at(*place):
-        return Measured("", np.array(place, float), 0.5, 0.5, {}, {})
+        return Measured("", np.array(place, float), 0.5, 0.5, 0.8, {}, {})
     recipes = [recipe(sources=(s,)) for s in "aaaab"]
     measured = [at(0, 0), at(0, 0.01), at(5, 0), at(0, 5), at(0.5, 0.5)]
     kept, dropped = choose(recipes, measured, {"drums": 3}, ["a", "b"])
     assert len(kept) == 3 and 4 in kept  # the only sound of recording b
     assert not {0, 1} <= set(kept)
     assert set(dropped) == set(range(5)) - set(kept)
+
+
+def test_no_kind_of_sound_fills_its_group():
+    """The fills differ most from each other, but loops that develop get their places."""
+    makers = ["fill"] * 6 + ["break-up", "morph", "swell"]
+    recipes = [Recipe(m, "changes", "", ["a"], 2, 1) for m in makers]
+    measured = [Measured("", np.array([9.0 * i, 0]), 0.5, 0.5, 0.8, {}, {}) for i in range(6)]
+    measured += [Measured("", np.array([1.0, i]), 0.5, 0.5, 0.8, {}, {}) for i in range(1, 4)]
+    kept, _ = choose(recipes, measured, {"changes": 4}, ["a"])
+    assert {recipes[i].maker for i in kept} == {"fill", "break-up", "morph", "swell"}
+
+
+def test_recordings_that_ring_on_are_recognized(tmp_path):
+    def struck(fall):
+        t = np.arange(int(2 * RATE)) / RATE
+        one = np.sin(2 * np.pi * 330 * t) * np.exp(-fall * t)
+        return np.tile(0.7 * one, 3)
+    save(tmp_path, "bell.wav", struck(3.0))  # 60 decibels in 2.3 seconds
+    save(tmp_path, "block.wav", struck(35.0))  # in 0.2 seconds
+    save(tmp_path, "steady.wav", tone(5))
+    heard, _ = build.listen_to([tmp_path], KitSettings(workers=1))
+    ring = {h.name: h.ring for h in heard}
+    assert ring["bell.wav"] == pytest.approx(2.3, rel=0.2)
+    assert ring["block.wav"] < 0.4 and ring["steady.wav"] == 0
+    roles = {h.name: h.roles()["ringing"] for h in heard}
+    assert roles["bell.wav"] > 0.8 and max(roles["block.wav"], roles["steady.wav"]) < 0.1
+
+
+def test_half_speed_doubles_the_distances(workshop):
+    from ession.looplab.slicer import render
+    settings = workshop.slice_settings(
+        {"cut.method": "hits", "order.method": "original", "treat.fit": "cut"}, 4, 1)
+    usual, slow = (render(workshop.pieces("beat one.wav", settings, 1, s), settings).events for s in (1, 2))
+    assert len(slow) == pytest.approx(len(usual) / 2, abs=1)
+
+
+def test_a_loop_without_long_pauses_is_preferred():
+    dense, sparse = (Measured("", np.zeros(2), 0.5, 0.5, full, {}, {}) for full in (0.8, 0.27))
+    assert quality(recipe(), dense) > 1.5 * quality(recipe(), sparse)
 
 
 def test_groups_get_their_share_and_missing_recordings_a_place(heard):
