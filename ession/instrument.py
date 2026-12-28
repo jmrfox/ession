@@ -223,11 +223,14 @@ class Rhythm:
         longer = np.take(loop.data, np.arange(-side, length + side), axis=0, mode="wrap")
         found: list[tuple[int, float, int]] = []
         if np.abs(longer).max(initial=0) > 1e-5:
-            for hit in analyze(Audio(longer, rate, 32)).hits:
-                if side <= hit.start < side + length:
-                    found.append((hit.start - side, hit.peak, ("low", "mid", "high").index(hit.band)))
+            heard = analyze(Audio(longer, rate, 32))
+            for hit in heard.hits:
+                # A low sample rate is raised for the analysis, so the times are converted back.
+                start = round(hit.start * rate / heard.sample_rate) - side
+                if 0 <= start < length:
+                    found.append((start, hit.peak, ("low", "mid", "high").index(hit.band)))
         if not found:
-            raise ValueError("No clear hits were found in the loop, so it cannot lead")
+            raise ValueError("Too few clear hits were found in the loop, so it cannot lead")
         starts, peaks, sounds = map(np.array, zip(*found))
         return cls(starts, np.maximum(peaks / peaks.max(), 0.1), sounds, length, rate, loop.to_stereo())
 
@@ -358,12 +361,22 @@ def _share_above(data: np.ndarray, rate: int) -> float:
 
 
 def _brightened(data: np.ndarray, rate: int, brightness: float) -> np.ndarray:
-    """Raise or lower everything above about 4000 hertz, by at most 12 decibels, to the wanted share."""
+    """Bring everything above about 4000 hertz to the wanted share. It is raised by at most 12 decibels."""
     share, goal = _share_above(data, rate), _goal(brightness)
     if not 0 < share < 1:
         return data
-    gain = np.clip(np.sqrt(goal / (1 - goal) * (1 - share) / share), 0.25, 4)
+    gain = np.clip(np.sqrt(goal / (1 - goal) * (1 - share) / share), 0.01, 4)
     return filter_loop(data, rate, lambda f: gain ** (1 / (1 + (3500 / np.maximum(f, 1)) ** 6)), 0.05)
+
+
+def _less_bass(data: np.ndarray, rate: int) -> np.ndarray:
+    """Lower everything below about 160 hertz, by at most 18 decibels, until it has a quarter of the energy."""
+    power = (np.abs(fft.rfft(data, axis=0)) ** 2).sum(axis=1)
+    share = power[fft.rfftfreq(len(data), 1 / rate) < 160].sum() / (power.sum() + 1e-30)
+    if share <= 0.25:
+        return data
+    gain = max(0.125, np.sqrt((1 - share) / (3 * share)))
+    return filter_loop(data, rate, lambda f: gain ** (1 / (1 + (f / 180) ** 6)), 0.2)
 
 
 def _finished(data: np.ndarray, rate: int) -> np.ndarray:
@@ -513,8 +526,9 @@ class Instrument:
     def drums(self, rhythm: Rhythm, tone: Tone | None = None, seed: int = 0) -> Audio:
         """A drum-like pattern on a low, a middle and a high sound of the instrument.
 
-        The low and the middle sound are moved by whole octaves. The high one
-        contains only tones above 1500 hertz and fades twice as fast.
+        Each sound is moved by whole octaves into its range, and then by up to
+        5 semitones, which ``seed`` decides. The high one contains only tones
+        above 1500 hertz and fades twice as fast.
         """
         self._check(rhythm)
         tone, rng = tone or DEFAULTS["drums"], np.random.default_rng([seed, 2])
@@ -522,7 +536,8 @@ class Instrument:
         voices = [self.voices[order[k % len(order)]] for k in range(3)]
         responses = []
         for sound, (voice, bottom) in enumerate(zip(voices, (55.0, 220.0, 880.0))):
-            modes = voice.modes.tuned(_octaves(voice.modes.root, bottom))
+            moved = 2 ** (int(rng.integers(-5, 6)) / 12)
+            modes = voice.modes.tuned(_octaves(voice.modes.root, bottom) * moved)
             own = tone
             if sound == LOW:
                 own = replace(tone, brightness=0.6 * tone.brightness)
@@ -632,4 +647,6 @@ class Instrument:
                       for x, seconds in ((rhythm.leader.data, 0.006), (ringing, 0.02)))
         gain = ((given + 0.02 * given.max()) / (own + 0.05 * own.max() + 1e-12)) ** follow
         strikes = self._strikes(rhythm, rhythm.lengths(), [], 0)
-        return self._finish(ringing * gain[:, None], self._attacks(rhythm, strikes), tone)
+        # A hum in the recording would otherwise answer the bass of the leader and cover the rest.
+        ringing = _less_bass(ringing * gain[:, None], self.rate)
+        return self._finish(ringing, self._attacks(rhythm, strikes), tone)
