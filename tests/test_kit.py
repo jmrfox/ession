@@ -5,6 +5,7 @@ levels and repeats, and not whether a sound is good.
 """
 
 import json
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -15,9 +16,10 @@ from ession.audio import Audio
 from ession.kit import GROUPS, SOUNDS, KitSettings, Recipe, build, make_again, make_kit
 from ession.kit import listen as hearing
 from ession.kit.bench import Bench
-from ession.kit.choose import Measured, choose, likeness, measure, quality
+from ession.kit.choose import Measured, audible, choose, likeness, measure, quality
 from ession.kit.cli import main
-from ession.kit.recipes import MIX, Planner, draw_plan, shares
+from ession.kit.recipes import MIX, Planner, draw_plan, shares, unchanged
+from ession.looplab.ordering import Grid, arrange
 
 RATE = 44100
 
@@ -137,7 +139,9 @@ def test_inaudible_movement_is_removed(tmp_path):
     t = np.arange(4 * RATE) / RATE
     path = save(tmp_path, "rumble.wav", 0.8 * np.sin(2 * np.pi * 3 * t) + 0.1 * tone(4))
     material = hearing.load("rumble.wav", path, 0, RATE)
-    assert hearing.inaudible(material.audio) < 0.01
+    power = np.abs(np.fft.rfft(material.mono)) ** 2
+    # It was 99 percent of the energy.
+    assert power[np.fft.rfftfreq(len(material.mono), 1 / RATE) < 10].sum() < 0.25 * power.sum()
 
 
 def test_short_names_leave_out_what_many_files_share():
@@ -149,11 +153,13 @@ def test_short_names_leave_out_what_many_files_share():
 
 def test_the_tempo_fits_most_loops():
     def loop(name, tempo, certainty=1.0):
-        return hearing.Heard(name, "", "loop", 0, 8, 8, "auto", tempo, certainty, "", 20, 0, 0, 0, None, 0, 0, 0)
+        return hearing.Heard(name, "", "loop", 0, 8, 8, "auto", tempo, certainty, "", 20, 0, 0, 0, None, 0, 0, 0, 0)
     tempo, origin = hearing.choose_tempo([loop("a", 80), loop("b", 160.5), loop("c", 115)])
     assert tempo in (160, 160.5) and origin.startswith("from")
     assert hearing.choose_tempo([], 99) == (99, "typed")
     assert hearing.choose_tempo([])[0] == 120
+    # 160 is played at 160 and 100 at 80, because 160 at 200 would be hectic.
+    assert hearing.choose_tempo([loop("a", 100), loop("b", 160)])[0] == 160
 
 
 # ── The finished project ────────────────────────────────────────
@@ -343,8 +349,23 @@ def test_bad_candidates_are_recognized():
     once = np.zeros((2 * bar, 2))
     once[: RATE // 4] = beat[: RATE // 4]
     assert "too little" in problem(once)
-    ramp = np.stack([tone(2, 110.25)] * 2, axis=1) * np.linspace(0, 1, bar)[:, None]
-    assert problem(ramp + 0.4 * np.linspace(0, 1, bar)[:, None]) == "its end does not lead into its start"
+    t = np.arange(bar) / RATE
+    ramp = np.stack([0.6 * np.cos(2 * np.pi * 110 * t) * np.linspace(0, 1, bar)] * 2, axis=1)
+    assert problem(ramp) == "its end does not lead into its start"
+
+
+def test_what_is_too_low_to_be_heard_is_removed():
+    t = np.arange(4 * RATE) / RATE
+
+    def wave(hz, gain=0.5):
+        return gain * np.stack([np.sin(2 * np.pi * hz * t)] * 2, axis=1)
+    beat = np.stack([drums(4)] * 2, axis=1)
+    mixed = audible(beat + wave(12), RATE)
+    assert np.sum((mixed - audible(beat, RATE)) ** 2) < 0.05 * np.sum(beat**2)
+    assert np.std(audible(wave(50), RATE)) > 0.8 * np.std(wave(50))  # a bass stays
+    assert not np.any(audible(wave(3), RATE))
+    low = {"": audible(wave(25), RATE)}
+    assert "too low" in measure(low, recipe(), RATE, 2 * RATE, {}).problem
 
 
 def test_likeness_finds_a_passage():
@@ -443,3 +464,217 @@ def test_the_page_keeps_dropped_files_beside_the_project(sounds, tmp_path):
         gui.run("", None, "", settings, lambda *_: None, tmp_path)
     with pytest.raises(ValueError, match="plain name"):
         gui.run("", dropped, "../x", settings, lambda *_: None, tmp_path)
+
+
+# ── Structural recordings ───────────────────────────────────────
+
+HITS = (0, 3, 4, 7, 10, 12, 13, 18, 20, 23, 26, 28, 31)
+"""Uneven places in sixteenth notes, over two bars."""
+
+
+def uneven(tempo=120.0, turns=1, places=HITS):
+    """A loop of two bars. Each hit has a pitch of its own, so its place in the order can be heard."""
+    step = 15 / tempo
+    out = np.zeros(round(32 * step * RATE) * turns)
+    t = np.arange(int(0.09 * RATE)) / RATE
+    for turn in range(turns):
+        for i, k in enumerate(places):
+            at = round((turn * 32 + k) * step * RATE)
+            sound = np.sin(2 * np.pi * (300 + 60 * i) * t) * np.exp(-35 * t) * (1 if k % 4 == 0 else 0.6)
+            out[at : at + len(t)] += sound[: len(out) - at]
+    return 0.8 * out
+
+
+def found_hits(sound, tones=None):
+    """The start of every hit in seconds and its pitch in hertz."""
+    mono = sound.mean(axis=1) if sound.ndim == 2 else sound
+    block = RATE // 400
+    level = np.abs(mono[: len(mono) // block * block]).reshape(-1, block).max(axis=1)
+    level = level / level.max()
+    before = np.concatenate([np.full(8, 0.0), level])
+    out = []
+    for i in range(len(level)):
+        rises = level[i] > 0.25 and level[i] > 2.5 * before[i + 2 : i + 7].max()
+        if rises and (not out or i * block / RATE - out[-1][0] > 0.05):
+            part = mono[i * block : i * block + int(0.06 * RATE)]
+            spectrum = np.abs(np.fft.rfft(part * np.hanning(len(part)), 8 * RATE // 10))
+            out.append((i * block / RATE, float(np.argmax(spectrum) * 1.25)))
+    return out
+
+
+@pytest.fixture(scope="module")
+def marked(tmp_path_factory):
+    """Two steady loops, a recording without a steady rhythm, and two others."""
+    folder = tmp_path_factory.mktemp("marked")
+    save(folder, "uneven 120 bpm.wav", uneven())
+    save(folder, "beat one.wav", drums())
+    loose = np.zeros(6 * RATE)
+    for at in (0.0, 0.61, 1.02, 2.33, 2.71, 4.04, 5.2):
+        loose[int(at * RATE) : int(at * RATE) + len(knock())] += knock()[: len(loose) - int(at * RATE)]
+    save(folder, "loose.wav", 0.5 * loose)
+    save(folder, "low tone.flac", tone())
+    save(folder, "machine.wav", hiss())
+    return folder
+
+
+def in_order(folder, names, work, tempo=126.0):
+    """A bench with prepared recordings, of which ``names`` are structural."""
+    heard = []
+    for path in sorted(folder.iterdir()):
+        job = build._HearJob(path.name, str(path), str(work), RATE, [0], structure=path.name in names)
+        heard.append(build._hear(job))
+        assert not isinstance(heard[-1], str)
+    for h, label in zip(heard, hearing.short_names(h.name for h in heard).values()):
+        h.label = label
+    return heard, Bench(work, tempo, RATE)
+
+
+@pytest.mark.parametrize("tempo", [100.0, 120.0, 150.0])
+@pytest.mark.parametrize("tape", [False, True])
+@pytest.mark.parametrize("slow", [1, 2])
+def test_all_hits_keep_their_order_and_their_proportions(marked, tmp_path, tempo, tape, slow):
+    name = "uneven 120 bpm.wav"
+    _, bench = in_order(marked, [name], tmp_path, tempo)
+    values = unchanged(0.4, tape)
+    bars = 2 * slow
+    sound = np.pad(bench.track(name, values, bars, 1, slow).mean(axis=1), (441, 0))
+    level = np.abs(sound) / np.abs(sound).max()
+    pitches = []
+    for k in range(32):
+        at = k * bench.step * slow  # 10 milliseconds before the place of the hit
+        part = level[at : at + 441 * 7]
+        if k not in HITS:
+            assert part.max() < 0.2
+            continue
+        assert part.max() > 0.3 and part[:220].max() < 0.3 * part.max()  # no sound before it
+        assert np.argmax(part > 0.3 * part.max()) < 441 * 2.2
+        spectrum = np.abs(np.fft.rfft(sound[at : at + 441 * 7] * np.hanning(441 * 7), RATE))
+        pitches.append(np.argmax(spectrum))
+    assert pitches == sorted(pitches) and pitches[-1] > 1.5 * pitches[0]  # the order of the recording
+
+
+def test_a_short_recording_repeats_whole_and_a_long_one_gives_a_passage(tmp_path):
+    folder = tmp_path / "in"
+    folder.mkdir()
+    # Two bars without the last beat: it is no exact loop, and still repeats after two bars.
+    save(folder, "short 120 bpm.wav", uneven()[: int(3.3 * RATE)])
+    long = np.concatenate([uneven(places=[0, 4, 8, 12, 16, 20, 24, 28][:n]) for n in (8, 7, 6, 5, 4, 3, 8, 7)])
+    save(folder, "long 120 bpm.wav", long)
+    heard, bench = in_order(folder, ["short 120 bpm.wav", "long 120 bpm.wav"], tmp_path, 120.0)
+    twice = [t for t, _ in found_hits(bench.track("short 120 bpm.wav", unchanged(0.0), 4, 1))]
+    half = len(twice) // 2
+    assert np.subtract(twice[half:], twice[:half]) == pytest.approx(np.full(half, 4.0), abs=0.01)
+    counts = set()
+    for passage in (0.0, 0.3, 0.6, 0.99):
+        times = np.array([t for t, _ in found_hits(bench.track("long 120 bpm.wav", unchanged(passage), 4, 1))])
+        assert np.abs(times / 0.5 - np.round(times / 0.5)).max() < 0.03 and times[0] < 0.02  # starts on a bar
+        counts.add(len(times))
+    assert len(counts) > 1
+
+
+FIXED = {"order.change", "order.evolve", "order.phrase", "order.palette", "order.rests", "order.swing",
+         "order.tightness", "order.rhythm", "order.step", "order.accent", "treat.move_chance", "treat.fit.stretch"}
+
+
+def assert_untouched(recipe, structure, bench):
+    """A structural recording leads, and plays all its hits in order at their own times."""
+    used = [i for i, name in enumerate(recipe.sources) if name in structure]
+    assert used == [0], recipe
+    between = recipe.values.get("between", {})
+    assert {between.get(f"{g}.direction", "ab") for g in ("rhythm", "match", "control", "imprint")} == {"ab"}
+    own = recipe.values["own"]
+    own = own[0] if isinstance(own, list) else own
+    assert own["order.method"] == "original" and own["cut.method"] == "hits" and not FIXED & set(own)
+    assert not {f"chance.{e}" for e in ("stutter", "reverse", "stretch", "echo", "pitch")} & set(own)
+    slow = recipe.values.get("slow", 1)
+    name = recipe.sources[0]
+    settings = bench.slice_settings(own, recipe.bars, recipe.seed)
+    pieces = bench.pieces(name, settings, recipe.seed, slow, recipe.bars,
+                          {k.removeprefix("structure."): v for k, v in own.items() if k.startswith("structure.")})
+    events = arrange(pieces, pieces, settings.order, Grid(bench.step, recipe.bars), seed=recipe.seed)
+    length = recipe.bars * bench.bar
+    assert [e.piece for e in events] == [p.number for p in pieces.pieces]  # all of them, once, in order
+    times = length / len(pieces.material.audio)
+    assert [e.start for e in events] == pytest.approx([p.start * times for p in pieces.pieces], abs=2)
+    tempo = bench.material(name).tempo
+    if not own["structure.tape"]:
+        assert times == pytest.approx(slow * tempo / bench.exact if tempo else slow, rel=1e-4) or times == 1
+
+
+@pytest.mark.parametrize("structure", [
+    ["uneven 120 bpm.wav"], ["uneven 120 bpm.wav", "beat one.wav"], ["loose.wav"],
+    ["uneven 120 bpm.wav", "beat one.wav", "loose.wav", "low tone.flac", "machine.wav"],
+], ids=["one", "two", "loose", "all"])
+def test_no_group_changes_a_structural_recording(marked, tmp_path, structure):
+    heard, bench = in_order(marked, structure, tmp_path)
+    led = Counter()
+    for seed in (1, 2, 3):
+        planner = Planner(heard, 2, 0.8, seed)
+        groups = {g for g in GROUPS if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items())}
+        assert groups == set(GROUPS) if len(structure) < 5 else groups == {"drums", "percussion", "bass", "changes"}
+        plan = draw_plan(planner, dict.fromkeys([g for g in GROUPS if g in groups], 3), [h.name for h in heard])
+        for name in structure:
+            assert sum(r.maker == "drums-kept" and r.sources == [name] for r in plan) == 2
+        for r in plan:
+            two = len(r.sources) > 1
+            led[two and r.sources[0] in structure, two] += 1
+            if set(r.sources) & set(structure):
+                assert_untouched(r, structure, bench)
+            assert r.values.get("between", {}).get("match.direction", "ab") in ("ab", "ab,ba")
+    if len(structure) < 5:
+        assert 0.5 < led[True, True] / (led[True, True] + led[False, True]) < 0.9  # about 70 percent
+
+
+def test_structural_recordings_decide_the_tempo():
+    def loop(name, tempo, structure=False, certainty=1.0, kind="loop"):
+        return hearing.Heard(name, "", kind, 0, 8, 8, "auto", tempo, certainty, "", 20, 0, 0, 0, None, 0, 0, 0, 0,
+                             structure=structure)
+    others = [loop("a", 100), loop("b", 100), loop("c", 101)]
+    assert hearing.choose_tempo([*others, loop("d", 133, True)]) == (133, "from d")
+    assert hearing.choose_tempo([*others, loop("d", None, True, 0, "texture")])[0] in (100, 101)
+    assert hearing.choose_tempo([*others, loop("d", 133, True)], 90) == (90, "typed")
+
+
+def test_a_part_of_a_name_marks_a_file():
+    names = ["1__a__crunchy-breakbeat.wav", "2__b__drum-loop.wav", "3__c__drum-hit.wav", "drum"]
+    assert hearing.named(["Breakbeat", "drum-loop"], names) == names[:2]
+    assert hearing.named(["drum"], names) == ["drum"]  # a whole name comes first
+    with pytest.raises(ValueError, match="several files.*drum-loop.*drum-hit"):
+        hearing.named(["drum-"], names)
+    with pytest.raises(ValueError, match="not part of any.*breakbeat.*drum-hit"):
+        hearing.named(["guitar"], names)
+
+
+@pytest.mark.parametrize("structure, groups", [
+    (("uneven",), ("drums", "imprints", "pairs")), (("uneven", "loose"), ("drums", "bass", "pairs")),
+    (("uneven", "beat", "loose", "low", "machine"), ("drums", "hits")),
+], ids=["one", "two", "all"])
+def test_a_kit_with_structural_recordings(marked, tmp_path, structure, groups):
+    settings = KitSettings(sounds=7, bars=1, workers=1, groups=groups, structure=structure)
+    made = make_kit([marked], tmp_path, settings).summary
+    kept = {s["sources"][0] for s in made["sounds"] if s["maker"] == "drums-kept"}
+    assert kept == set(made["structure"]) == {r["name"] for r in made["recordings"] if r["structure"]}
+    assert len(kept) == len(structure) and json.loads(json.dumps(made))["settings"]["structure"] == list(structure)
+    for s in made["sounds"]:
+        assert not set(s["sources"][1:]) & kept
+    text = " ".join(made["remarks"])
+    assert ("loose.wav has no steady rhythm" in text) == ("loose" in structure)
+    assert ("Hit" in text) == (len(structure) == 5)
+
+
+def test_a_suggestion_names_the_clear_rhythms(kit, marked, tmp_path):
+    assert any("clearest steady rhythm" in r and "beat one.wav" in r for r in kit.summary["remarks"])
+    with pytest.raises(ValueError, match="need another recording"):
+        make_kit([marked / "beat one.wav"], tmp_path, KitSettings(workers=1, groups=("hits",), structure=("beat",)))
+
+
+def test_the_page_lists_the_files_to_mark(marked, tmp_path):
+    from ession.kit import gui
+    assert "beat one.wav" in gui.names_of(str(marked), None)
+    assert gui.names_of("", None) == gui.names_of(str(marked / "nothing"), None) == []
+    settings = KitSettings(sounds=2, bars=1, workers=1, groups=("drums",), structure=("beat one.wav",))
+    (tmp_path / "kit" / "recordings").mkdir(parents=True)
+    (tmp_path / "kit" / "recordings" / "beat one.wav").write_bytes(b"another file with this name")
+    gui.run("", [str(marked / "beat one.wav")], "", settings, lambda *_: None, tmp_path)
+    (listing,) = (tmp_path / "kit").glob("*.json")
+    assert json.loads(listing.read_text(encoding="utf-8"))["structure"] == ["beat one (2).wav"]

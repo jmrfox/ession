@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 
+import librosa
 import numpy as np
 
 from ession.audio import Audio
@@ -61,6 +62,12 @@ def folded(material: Material, tempo: float) -> Material:
     return replace(material, tempo=own, is_loop=loop, joins=material.joins and loop)
 
 
+def _split(values: dict) -> tuple[dict, dict | None]:
+    """The settings of the loop lab, and those of a structural recording (or None)."""
+    keep = {k.removeprefix("structure."): v for k, v in values.items() if k.startswith("structure.")}
+    return {k: v for k, v in values.items() if not k.startswith("structure.")}, keep or None
+
+
 class Bench:
     """The prepared recordings, and the grid that all sounds share."""
 
@@ -88,10 +95,55 @@ class Bench:
                 return folded(pickle.load(file), self.tempo)  # written by this program itself
         return self._keep(("material", name), read)
 
-    def pieces(self, name: str, settings: RecordingSettings | SliceSettings, seed: int, slow: int = 1) -> PieceSet:
+    def kept(self, name: str, bars: int, passage: float, slow: int, tape: bool) -> Material:
+        """The part of a structural recording that ``bars`` of the project need, from the start of a bar.
+
+        A recording that is longer gives a continuous passage, and ``passage``
+        from 0 to 1 says which. A shorter one is played whole and repeats after
+        a whole number of bars, or of beats if it is an exact loop. All distances
+        between hits are later multiplied by one factor. ``tape`` does this here,
+        and changes the pitch together with the speed. Otherwise every hit is
+        placed exactly, and the sound between two hits is stretched
+        (``treat.fit`` is then ``stretch``). A recording without a tempo only
+        changes its speed with ``slow``.
+        """
+        m = self.material(name)
+        times = slow * (m.tempo / self.exact if m.tempo else 1.0)
+        size, beat = bars * self.bar / times, self.bar / 4 / times  # in samples of the recording
+        data, first = m.audio.data, m.first_beat
+        early = round(0.003 * self.rate)  # the attack of a hit can start a little before the line
+        if len(data) - first >= size - early:
+            lines = m.grid_lines(16) if m.tempo else np.arange(first, len(data), 4 * beat)
+            lines = [x for x in lines if x >= first - 1 and x + size <= len(data) + early] or [first]
+            line = round(lines[min(int(passage * len(lines)), len(lines) - 1)])
+            data = np.pad(data, ((early, early), (0, 0)))[line : line + round(size)]
+        else:
+            if m.is_loop:
+                period = beat * max(1, round(len(data) / beat))
+                data = np.roll(data, early - first, axis=0)
+            else:
+                period = 4 * beat * max(1, int(np.ceil((len(data) - first) / (4 * beat) - 0.02)))
+                data = np.pad(data, ((early, 0), (0, 0)))[first:]
+            whole = np.zeros((round(size), 2))
+            for start in np.arange(0, size - 1, period):
+                part = data[: min(len(data), round(period), len(whole) - round(start))]
+                whole[round(start) : round(start) + len(part)] = part
+            data = whole
+        if tape or abs(12 * np.log2(times)) < 0.5:
+            data = librosa.resample(data.T, orig_sr=self.rate, target_sr=self.rate * times, res_type="soxr_hq").T
+            data = np.pad(data[: bars * self.bar], ((0, max(0, bars * self.bar - len(data))), (0, 0)))
+            times = 1.0
+        return replace(
+            m, audio=Audio(data, self.rate, 32), tempo=self.exact * times, first_beat=0, beats=None, is_loop=True,
+            joins=False, abrupt=True, timing="steady", judgement=None, _pitch=None, _bands=None)
+
+    def pieces(self, name: str, settings: RecordingSettings | SliceSettings, seed: int, slow: int = 1,
+               bars: int = 0, keep: dict | None = None) -> PieceSet:
         """The pieces of a recording. ``slow`` 2 reads its tempo as double, so that it is played
-        at half speed."""
+        at half speed. ``keep`` belongs to a structural recording (:meth:`kept`)."""
         def make():
+            if keep:
+                return cut(self.kept(name, bars, keep["passage"], slow, keep["tape"]), settings.cut, seed)
             material = self.material(name)
             if slow > 1 and material.tempo:
                 beats = material.beats
@@ -100,12 +152,14 @@ class Bench:
                     beats = np.interp(places, np.arange(len(beats)), beats).astype(beats.dtype)
                 material = replace(material, tempo=material.tempo * slow, beats=beats)
             return cut(material, settings.cut, seed)
-        key = ("pieces", name, repr(settings.cut), slow, seed if settings.cut.method == "grains" else 0)
+
+        key = ("pieces", name, repr(settings.cut), slow, bars if keep else 0, repr(keep),
+               seed if settings.cut.method == "grains" else 0)
         return self._keep(key, make)
 
     def slice_settings(self, values: dict, bars: int, seed: int) -> SliceSettings:
         out = SliceSettings(tempo=self.tempo, bars=bars, variations=1, seed=seed)
-        for key, value in values.items():
+        for key, value in _split(values)[0].items():
             out.set(key, value)
         return out
 
@@ -114,7 +168,7 @@ class Bench:
     def track(self, name: str, values: dict, bars: int, seed: int, slow: int = 1) -> np.ndarray:
         """One recording, cut, ordered and treated."""
         settings = self.slice_settings(values, bars, seed)
-        return render(self.pieces(name, settings, seed, slow), settings).mix
+        return render(self.pieces(name, settings, seed, slow, bars, _split(values)[1]), settings).mix
 
     def interact(self, names: list[str], own: list[dict], between: dict, bars: int, seed: int) -> list[np.ndarray]:
         """Recordings that act on each other: one track for each."""
@@ -125,12 +179,13 @@ class Bench:
         for group in settings.GROUPS:
             getattr(settings, group).on = False
         for recording, values in zip(settings.recordings, own):
-            for key, value in values.items():
+            for key, value in _split(values)[0].items():
                 recording.set(key, value)
         for key, value in between.items():
             settings.set(key, value)
         settings.validate()
-        sets = [self.pieces(n, r, seed) for n, r in zip(names, settings.recordings)]
+        sets = [self.pieces(n, r, seed, 1, bars, _split(v)[1])
+                for n, r, v in zip(names, settings.recordings, own)]
         made = render_interaction(
             prepare_recordings(sets, settings), settings, self.tempo, bars, memo=self.memo)
         return [track.astype(np.float64) for track in made.tracks]
@@ -172,7 +227,7 @@ class Bench:
             settings.order.rests *= share
             settings.treat.chance = {k: v * share for k, v in settings.treat.chance.items()}
             settings.validate()
-            pieces = self.pieces(name, settings, seed)
+            pieces = self.pieces(name, settings, seed, 1, bars, _split(values)[1])
             player = Player(pieces, settings.treat, grid.step, seed=seed, longest=self.bar)
             for number, event in enumerate(arrange(pieces, pieces, settings.order, grid, seed=seed)):
                 if wanted[min(int(event.start // self.bar), bars - 1)] == level:

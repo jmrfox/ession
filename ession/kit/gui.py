@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 
 import gradio as gr
 
 from ession.kit.build import MOST_SOUNDS, KitSettings, listen_to, make_kit
 from ession.kit.cli import PROJECT, project_name, report
-from ession.kit.listen import KINDS, Heard
+from ession.kit.listen import KINDS, Heard, find_files, unique_names
 from ession.kit.recipes import GROUPS
 from ession.looplab.gui_parts import explained
 from ession.looplab.session import typed_path
@@ -27,6 +28,14 @@ def places(folder: str, files: list[str] | None) -> list[Path]:
     if not out:
         raise ValueError("Type a folder or drop some sound files first.")
     return out
+
+
+def names_of(folder: str, files: list[str] | None) -> list[str]:
+    """The names of the files that can be read. Nothing while a folder is still being typed."""
+    try:
+        return list(unique_names(find_files(places(folder, files))[0]))
+    except (ValueError, OSError):
+        return []
 
 
 def heard_rows(heard: list[Heard]) -> list[list]:
@@ -47,6 +56,7 @@ def run(folder: str, files: list[str] | None, name: str, settings: KitSettings,
     if files:
         # Dropped files lie in a folder that is deleted when the page stops. Copies
         # beside the project make it possible to repeat a sound later.
+        before = unique_names(find_files(chosen)[0])
         kept = out / "recordings"
         kept.mkdir(parents=True, exist_ok=True)
         for i, path in enumerate(chosen[: len(files)]):
@@ -56,7 +66,13 @@ def run(folder: str, files: list[str] | None, name: str, settings: KitSettings,
                 while target.exists():
                     target, number = kept / f"{path.stem} ({number}){path.suffix}", number + 1
                 shutil.copyfile(path, target)
+            before = {n: target.resolve() if p == path.resolve() else p for n, p in before.items()}
             chosen[i] = target
+        # A copy can have another name. What was said about a file moves along.
+        now = {p: n for n, p in unique_names(find_files(chosen)[0]).items()}
+        renamed = {n: now[p] for n, p in before.items()}
+        settings = replace(settings, structure=tuple(renamed.get(n, n) for n in settings.structure),
+                           kinds={renamed.get(n, n): kind for n, kind in settings.kinds.items()})
     kit = make_kit(chosen, out, settings, progress, title)
     lines = [f"**Finished.** Open this project in Audacity:\n\n`{kit.project}`"]
     lines += report(kit.summary)
@@ -82,6 +98,10 @@ def kit_tab() -> None:
             files = gr.File(label="Or drop files here", file_count="multiple", height=140)
             make_button = gr.Button("Make the project", variant="primary")
             again_button = gr.Button("Again, but different (next seed)")
+            structure = gr.CheckboxGroup(
+                [], label="Files that keep their rhythm",
+                info="The hits of these files stay in their order and at their times, and most other sounds "
+                     "follow them. Drum loops with a clear rhythm are good choices.")
             with gr.Row():
                 sounds = gr.Slider(0, MOST_SOUNDS, 0, step=1, label="How many sounds", min_width=140,
                                    info="0 depends on the number of files.")
@@ -116,11 +136,12 @@ def kit_tab() -> None:
                                        label="Its real kind", min_width=160)
                     correct_button = gr.Button("Correct it", min_width=100)
 
-    controls = [corrections, sounds, wild, tempo, bars, seed, groups, stems]
+    controls = [corrections, structure, sounds, wild, tempo, bars, seed, groups, stems]
 
-    def read(kinds, sounds, wild, tempo, bars, seed, groups, stems):
+    def read(kinds, structure, sounds, wild, tempo, bars, seed, groups, stems):
         return KitSettings(float(tempo) if tempo else None, int(sounds), int(bars), float(wild), int(seed or 0),
-                           tuple(g for g in GROUPS if g in groups), bool(stems), dict(kinds))
+                           tuple(g for g in GROUPS if g in groups), bool(stems), dict(kinds),
+                           tuple(structure or ()))
 
     def make(folder, files, name, *values, progress=gr.Progress()):
         with explained():
@@ -148,6 +169,8 @@ def kit_tab() -> None:
                         concurrency_id="kit", concurrency_limit=1)
     correct_button.click(correct, [corrections, wrong, kind, table], [corrections, table], show_progress="hidden")
     # Corrections belong to the files that were chosen when they were made.
+    def other_files(folder, files):
+        return {}, [], gr.update(choices=[], value=None), gr.update(choices=names_of(folder, files), value=[])
+
     for source in (folder, files):
-        source.change(lambda: ({}, [], gr.update(choices=[], value=None)), None, [corrections, table, wrong],
-                      show_progress="hidden")
+        source.change(other_files, [folder, files], [corrections, table, wrong, structure], show_progress="hidden")

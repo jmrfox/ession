@@ -23,10 +23,8 @@ from pathlib import Path
 import librosa
 import numpy as np
 import soundfile as sf
-from scipy import fft
 
 from ession.audio import Audio
-from ession.circular import without_rumble
 from ession.looplab.cutting import CutSettings, Material, at_rate, cut, find_hits, prepare
 from ession.looplab.pitch_track import CLEAR, track_pitch
 
@@ -95,6 +93,8 @@ class Heard:
     """A short name for the tracks."""
     corrected: bool = False
     """A person chose the kind."""
+    structure: bool = False
+    """A person marked it as structural: its hits keep their order and their times."""
     credit: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -276,23 +276,9 @@ def read_part(path: str | Path, start: float) -> Audio:
     return audio
 
 
-def inaudible(audio: Audio) -> float:
-    """The share of the energy below 20 hertz, which nobody can hear.
-
-    In some recordings it is most of the energy, and would decide every
-    measurement of loudness.
-    """
-    mono = audio.data.mean(axis=1)
-    size = fft.next_fast_len(max(len(mono), 2), real=True)
-    power = np.abs(fft.rfft(mono, size)) ** 2
-    return float(power[fft.rfftfreq(size, 1 / audio.sample_rate) < 20].sum() / (power.sum() + 1e-30))
-
-
 def load(name: str, path: str | Path, start: float, rate: int, timing: str = "auto") -> Material:
     """The used part of a recording as material at the common sample rate."""
     audio = read_part(path, start)
-    if inaudible(audio) > 0.05:
-        audio = without_rumble(audio)
     try:
         material = prepare(audio, name, timing=timing)
     except ValueError:
@@ -373,7 +359,7 @@ def describe(material: Material, name: str, path: str | Path, start: float = 0.0
         round(float(share[hz[audible] < 150].sum()), 3), round(brightness, 1),
         round(ring_time(mono, rate), 2), round(change, 3),
         [round(p * BLOCK, 2) for p in places], short_names([name])[name], kind is not None,
-        {k: v for k, v in material.audio.metadata.items() if k in ("artist", "title", "comment")},
+        credit={k: v for k, v in material.audio.metadata.items() if k in ("artist", "title", "comment")},
     )
 
 
@@ -429,23 +415,43 @@ def timing_for(kind: str | None) -> str:
     return "auto" if kind is None else "steady" if kind == "loop" else "none"
 
 
+def steady(h: Heard) -> bool:
+    """Whether the recording has a tempo that can be trusted."""
+    return h.kind == "loop" and bool(h.tempo)
+
+
+def named(texts: Iterable[str], names: Iterable[str]) -> list[str]:
+    """The recordings that a person means. A part of the file name is enough if it fits only one."""
+    names = list(names)
+    out = []
+    for text in texts:
+        fits = [n for n in names if n == text] or [n for n in names if text.strip().lower() in n.lower()]
+        if len(fits) != 1 or not text.strip():
+            what = "fits several files" if len(fits) > 1 else "is not part of any file name"
+            raise ValueError(f"{text!r} {what}. Choose one of: {', '.join(fits or names)}")
+        out += [n for n in fits if n not in out]
+    return out
+
+
 def choose_tempo(heard: list[Heard], typed: float | None = None) -> tuple[float, str]:
     """The project tempo and where it comes from.
 
     It is the tempo of the rhythmic recording from which the others are the
     least far away. A tempo and its double count as equal here, because a
     loop of 80 beats per minute also fits a project with 160. The result is
-    brought between 90 and 180.
+    brought between 90 and 180. Structural recordings decide alone, if one of
+    them has a tempo that can be trusted.
     """
     if typed:
         return float(typed), "typed"
-    loops = [h for h in heard if h.kind == "loop" and h.tempo]
+    loops = [h for h in heard if steady(h) and h.structure] or [h for h in heard if steady(h)]
     if not loops:
         return 120.0, "the default, because no recording has a clear tempo"
 
     def effort(tempo: float) -> float:
         gaps = [np.log2(h.tempo / tempo) for h in loops]
-        return sum(h.certainty * abs(g - round(g)) for h, g in zip(loops, gaps))
+        rest = [g - round(g) for g in gaps]  # negative: the recording is played faster, which soon sounds hectic
+        return sum(h.certainty * max(r, -1.3 * r) for h, r in zip(loops, rest))
 
     best = min(loops, key=lambda h: (round(effort(h.tempo) - 0.05 * h.certainty, 4), h.name))
     tempo = best.tempo

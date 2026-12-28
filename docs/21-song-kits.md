@@ -33,13 +33,25 @@ uv run scripts/song_kit.py my_sounds --seed 2
 | Option | Meaning |
 | --- | --- |
 | `--sounds 40` | How many sounds, up to 120. Automatic gives 21 for 3 files and 52 for 20. |
-| `--tempo 140` | The project tempo in beats per minute (BPM). Automatic takes the tempo of the rhythmic recording that is nearest to the others. A loop of 80 BPM also fits a project with 160, so the result can be twice or half of what you expect. |
+| `--tempo 140` | The project tempo in beats per minute (BPM). Automatic takes the tempo of the rhythmic recording that is nearest to the others, and prefers to slow the others down. A loop of 80 BPM also fits a project with 160, so the result can be twice or half of what you expect. |
 | `--bars 8` | The usual length of a loop: 1, 2, 4, 8 or 16 bars of four beats. Single hits and fills are shorter, and sounds that develop last at least 8 bars. |
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
+| `--structure breakbeat` | Marks a file whose rhythm is kept (see below). A part of the file name is enough. Repeat the option for more files. |
 | `--groups drums,bass` | Only some groups of sounds (see below). |
 | `--stems` | Also writes every track as a WAV file. |
 | `--listen` | Only describes the files. |
 | `--kind "file.wav=tonal"` | Corrects the kind of a file: `loop`, `hit`, `tonal`, `texture` or `changing`. |
+
+## Keeping the rhythm of some recordings
+
+If the hits of a good drum loop are put into a new order, its rhythm often becomes hard to follow. You can therefore mark one or several files as **structural**: `--structure breakbeat --structure drum-loop`, or a tick under **Files that keep their rhythm** on the page. If you mark none, the program names the files with the clearest steady rhythm as a suggestion.
+
+- **What stays.** The hits of a structural recording keep their order and the proportions of their distances in every sound. A bar starts where it starts in the recording. A shorter recording repeats whole, and of a longer one a continuous passage is used. **Limitation:** ession takes the first beat that it finds as the start of a bar. If the recording starts in the middle of a bar, its bars are shifted.
+- **What changes.** The recording is fitted to the project tempo, also at half or double speed. Its sound can become harsher or be filtered, and up to 40 percent of its weakest hits can be left out. Its hits can also be replaced by sounds of another recording at the same times. Two of the *Drums* are planned to stay close to the recording, and the first of them, "as it is", is always in the project.
+- **What it leads.** In about 70 percent of the plans that need a rhythm, a structural recording gives it: the others play its strong hits, are imprinted by it, or become louder and quieter with it. Several structural recordings share this role. The other plans do without them, for variety.
+- **What it is not used for.** It gives no single hits, fills or bass notes, because its pieces would then be heard in a new order. If you mark every file, the groups that need another recording are therefore left out, and the program says so.
+
+If no tempo is typed, the project takes it from the structural recordings. If the tempo of a structural recording cannot be measured with certainty, the recording keeps its own speed. **Limitation:** its hits then need not fall on the beats of the project, and the program tells you so.
 
 ## What is in the project
 
@@ -74,7 +86,7 @@ uv run scripts/song_kit.py --again audio/kits/my_sounds/my_sounds_seed1.json --s
 
 **Planning.** About 1.7 times as many sounds as needed are planned. Recordings are drawn at random, but one that fits a role better, or was used less often, is likelier.
 
-**Dropping.** A sound is dropped if it is silent, damaged or close to plain noise, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
+**Dropping.** What is too low to be heard is removed from every finished track, because lowering the pitch can create it. A sound is dropped if it is silent, damaged or close to plain noise, if most of its energy is still below 40 hertz, if a whole bar of a loop is empty, if its end does not lead into its start, or if it is nearly the same as a recording or as another sound. These tests use numbers, and cannot tell whether you will like a sound.
 
 **Choosing.** Each sound is described by its balance of low and high frequencies and by its pattern of loudness over the bar. The set grows one by one, always with the sound that differs most from those already in it. A clear pulse and few pauses count in favour, and so does a recording that has not been used yet. Every usable recording gets at least one sound, unless none of its sounds passes the tests or there are fewer places than files. The program says so if that happens.
 

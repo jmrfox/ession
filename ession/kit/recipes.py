@@ -13,8 +13,14 @@ another kind, write these two functions, register them with
 
 The starting values follow what a listener rated highly in earlier trials:
 a clear pulse, few layers, low sounds made from recordings that are not
-basses, imprints, and patterns rebuilt from one other recording. They are drawn from ranges, so they do not limit the
-result to those examples.
+basses, imprints, and patterns rebuilt from one other recording. They are
+drawn from ranges, so they do not limit the result to those examples.
+
+A person can mark recordings as **structural**. Their hits keep their order
+and their relative times in every sound (:meth:`Planner.kept`), and they
+lead most of the others. A structural recording never follows another one
+and never gives single pieces to another one, because its pieces would
+then be heard in a new order.
 """
 
 from __future__ import annotations
@@ -54,7 +60,11 @@ class Part(NamedTuple):
     from two recordings this is the second one. The first gives the rhythm."""
 
 
+STRUCTURE_SHARE = 0.7
+"""How often a structural recording gives the rhythm, if there is one."""
+
 MIX = {
+    "drums-kept": Part("drums", 0, "rhythm"),  # planned twice for each structural recording
     "drums": Part("drums", 2, "rhythm"),
     "drums-rebuilt": Part("drums", 1.4, "strike"),
     "drums-heavy": Part("drums", 1.1, "rhythm"),
@@ -82,6 +92,17 @@ MIX = {
 """What a kit consists of. Together with :data:`GROUPS`, this is the only
 place that decides how often each kind of sound occurs and which recordings
 are paired."""
+
+
+SINGLE = {name for name, part in MIX.items() if part.group in ("drums", "percussion", "bass", "hits", "changes")} - {
+    "drums-rebuilt", "percussion-follows", "bass-follows", "morph"}
+"""The kinds that are made from one recording. All others need a second one."""
+
+ORDERED = {"drums-kept", "drums", "drums-heavy", "percussion", "bass", "break-up"}
+"""The kinds that can be made from one structural recording."""
+
+MOVING = {"stutter", "reverse", "stretch", "echo", "pitch"}
+"""Effects that move or repeat hits, or change them one by one. Structural recordings never get them."""
 
 
 @dataclass
@@ -118,6 +139,12 @@ def sound(name: str, make: Callable) -> Callable:
     return register
 
 
+def unchanged(passage: float, tape: bool = False) -> dict:
+    """The settings that keep all hits of a structural recording (:meth:`ession.kit.bench.Bench.kept`)."""
+    return {"structure.passage": passage, "structure.tape": tape, "cut.method": "hits",
+            "cut.sensitivity": 0.7, "order.method": "original", "treat.fit": "whole" if tape else "stretch"}
+
+
 class Planner:
     """Draws recordings and settings for new recipes."""
 
@@ -125,8 +152,10 @@ class Planner:
         self.heard = {h.name: h for h in heard}
         self.roles = {h.name: h.roles() for h in heard}
         self.bars, self.wild, self.seed = bars, wild, seed
-        self.rng = np.random.default_rng([seed, stream])
+        self.stream, self.rng = stream, np.random.default_rng([seed, stream])
         self.uses: Counter = Counter()
+        self.structure = [h.name for h in heard if h.structure]
+        self.others = [h.name for h in heard if not h.structure]
         self.wanted: str | None = None
         """A recording that the next recipe must use, if it can."""
         tonal = max(heard, key=lambda h: (self.roles[h.name]["bass"], h.name))
@@ -136,12 +165,21 @@ class Planner:
     # Drawing
 
     def pick(self, role: str, but: tuple[str, ...] = ()) -> str:
-        """A recording for a role. Better ones and rarely used ones are likelier."""
-        names = [n for n in self.heard if n not in but] or list(self.heard)
+        """A recording for a role. Better ones and rarely used ones are likelier.
+
+        Structural recordings only give the rhythm, and share that role
+        equally. Without any other recording they are used for all roles.
+        """
+        names = [n for n in self.others if n not in but] or self.others or self.structure
+        if self.wanted in self.structure:
+            names = self.structure if role == "rhythm" else names
+        elif role == "rhythm" and self.structure and self.wanted is None and self.chance(STRUCTURE_SHARE):
+            names = self.structure
         if self.wanted in names:
             name, self.wanted = self.wanted, None
         else:
-            weight = np.array([self.roles[n][role] ** 2 / (1 + self.uses[n]) for n in names])
+            weight = np.array([(1.0 if n in self.structure else self.roles[n][role] ** 2) / (1 + self.uses[n])
+                               for n in names])
             name = names[int(self.rng.choice(len(names), p=weight / weight.sum()))]
         self.uses[name] += 1
         return name
@@ -151,11 +189,19 @@ class Planner:
         return self.pick(MIX[maker].role, but)
 
     def leader(self) -> str:
-        """A recording that gives the rhythm. ``wanted`` is kept for another role."""
+        """A recording that gives the rhythm. A wanted one that is not structural is kept for another role."""
+        if self.wanted in self.structure:
+            return self.pick("rhythm")
         wanted, self.wanted = self.wanted, None
         name = self.pick("rhythm")
         self.wanted = wanted
         return name
+
+    def possible(self, maker: str, name: str | None = None) -> bool:
+        """Whether this kind of sound can be made at all, and from the recording ``name``."""
+        if MIX[maker].share == 0 or not self.others and maker not in ORDERED:
+            return False
+        return name not in self.structure or not self.others or maker not in SINGLE or MIX[maker].role == "rhythm"
 
     def chance(self, share: float) -> bool:
         return bool(self.rng.random() < share)
@@ -172,13 +218,34 @@ class Planner:
 
     # Settings for one recording
 
-    def effects(self, *names: str, chance: float = 1.0) -> dict:
-        """Up to two of the named effects. More wildness makes them likelier and stronger."""
+    def effects(self, *names: str, chance: float = 1.0, to: str = "") -> dict:
+        """Up to two of the named effects. More wildness makes them likelier and stronger.
+
+        ``to`` is the recording that gets them. A structural one gets none that move its hits.
+        """
+        names = tuple(n for n in names if to not in self.structure or n not in MOVING)
         out = {}
         for name in self.rng.permutation(names)[:2]:
             if self.chance(chance * (0.25 + 0.65 * self.wild)):
                 out[f"chance.{name}"] = self.between(0.15, 0.3 + 0.7 * self.wild)
         return out
+
+    def harsh(self, chance: float = 0.5) -> dict:
+        """Harshness for some tracks: mostly up to 0.5, rarely 0.7."""
+        if not self.chance(chance):
+            return {}
+        return {"treat.harshness": 0.7 if self.chance(0.1) else self.between(0.1, 0.3 + 0.2 * self.wild)}
+
+    def kept(self) -> dict:
+        """A structural recording: all hits in their order and at their times.
+
+        Only its sound changes, and some of the weakest hits may be left out.
+        """
+        out = {**unchanged(self.between(0, 0.999), self.chance(0.4)),
+               "treat.choke": self.one([0, 0, self.between(0.3, 1)])}
+        if self.chance(0.5):
+            out["order.thin"] = self.between(0.1, 0.35)
+        return out | self.harsh() | self.effects("filter", "crush", "ring", "distortion", chance=0.7)
 
     def phrase(self) -> dict:
         """A short pattern that repeats and changes a little."""
@@ -210,6 +277,16 @@ class Planner:
 
     def drums(self, name: str) -> tuple[dict, str]:
         """Settings that turn a recording into a drum loop, and a word for them."""
+        if name in self.structure:
+            return self.kept(), "same rhythm"
+        own, word = self._rearranged(name)
+        if self.heard[name].density > 6 and self.chance(0.6):
+            own["order.thin"] = self.between(0.1, 0.35)
+        if self.chance(0.3):
+            own["treat.choke"] = self.between(0.3, 0.8)
+        return own | self.harsh(), word
+
+    def _rearranged(self, name: str) -> tuple[dict, str]:
         if self.heard[name].kind != "loop":
             return {**self.struck(name), **self.pattern((2, 3, 3), name), **self.phrase(),
                     "order.change": self.between(0, 0.25)}, "pattern"
@@ -261,11 +338,25 @@ def _together(bench: Bench, r: Recipe) -> dict[str, np.ndarray]:
 # ── Drums and percussion ────────────────────────────────────────
 
 
+def close(p: Planner, name: str) -> list[Recipe]:
+    """Two loops that are close to a structural recording. The first one only gets the tempo of the project."""
+    plain = unchanged(0.0)
+    changed = {**unchanged(p.between(0, 0.999)), "treat.harshness": p.between(0.2, 0.45),
+               "order.thin": p.between(0.1, 0.25)}
+    return [p.recipe("drums-kept", f"{p.label(name)}{word}", [name], own=own, first=first)
+            for word, own, first in ((", as it is", plain, True), (", harsher", changed, False))]
+
+
+@sound("drums-kept", _alone)
+def _kept(p: Planner) -> Recipe:
+    return close(p, p.cast("drums-kept"))[0]
+
+
 @sound("drums", _alone)
 def _drums(p: Planner) -> Recipe:
     name = p.cast("drums")
     values, word = p.drums(name)
-    values |= p.effects("stutter", "reverse", "distortion", "crush", "pitch")
+    values |= p.effects("stutter", "reverse", "distortion", "crush", "pitch", to=name)
     return p.recipe("drums", f"{p.label(name)}, {word}", [name], own=values)
 
 
@@ -293,16 +384,27 @@ def _heavy(p: Planner) -> Recipe:
     """Half speed, and lower like a slowed tape."""
     name = p.cast("drums-heavy")
     values, _ = p.drums(name)
-    values |= {"treat.transpose": p.one([-12, -7, -5, -3]), "treat.pitch_method": "tape",
-               "chance.distortion": p.between(0.3, 0.9), "amount.distortion": p.between(8, 20)}
+    values |= {"treat.harshness": 0.7 if p.chance(0.2) else p.between(0.2, 0.5)}
+    if name in p.structure:
+        tape = p.chance(0.6)  # half speed is then an octave lower
+        values |= unchanged(values["structure.passage"], tape)
+        if not tape:
+            values |= {"treat.transpose": p.one([-7, -5, -3])}
+    else:
+        values |= {"treat.transpose": p.one([-12, -7, -5, -3]), "treat.pitch_method": "tape"}
     return p.recipe("drums-heavy", f"{p.label(name)}, half speed", [name], own=values, slow=2)
 
 
 @sound("percussion", _alone)
 def _percussion(p: Planner) -> Recipe:
     name = p.cast("percussion")
+    if name in p.structure:  # only if there is no other recording
+        values = {**p.kept(), "treat.transpose": p.one([5, 7, 12]), "order.thin": p.between(0.2, 0.4),
+                  "treat.choke": p.between(0.5, 1)}
+        return p.recipe("percussion", f"{p.label(name)}, same rhythm", [name], own=values)
     values = {**p.struck(name), **p.pattern((1, 2, 2), name), **p.phrase(), "order.change": p.between(0, 0.3),
-              "order.alike": 0.6, **p.effects("pitch", "reverse", "ring", "distortion", "echo", "pan")}
+              "order.alike": 0.6, **p.harsh(0.3), "treat.choke": p.one([0, 0, p.between(0.4, 1)]),
+              **p.effects("pitch", "reverse", "ring", "distortion", "echo", "pan")}
     if p.chance(0.3 + 0.3 * p.wild):
         values["treat.transpose"] = p.one([-12, -7, -5, 5, 7, 12])
     return p.recipe("percussion", f"{p.label(name)}", [name], own=values)
@@ -318,7 +420,7 @@ def _follows(p: Planner) -> Recipe:
              {**p.struck(name), "order.palette": p.one([2, 3, 4]), "order.method": "shuffle",
               **p.effects("pitch", "distortion", "ring", "echo")}],
         between={"rhythm.on": True, "rhythm.share": p.between(0.25, 0.75), "rhythm.follow": p.between(0.4, 0.9),
-                 "rhythm.pick": p.one(["loudest", "loudest", "random"])},
+                 "rhythm.pick": "loudest" if leader in p.structure else p.one(["loudest", "loudest", "random"])},
         heard={"1": name},
     )
 
@@ -335,13 +437,22 @@ def _bass_values(p: Planner, name: str) -> dict:
     else:
         cut = {"cut.method": "equal", "cut.count": 24}
     return {**cut, **p.low(name), "treat.fit": "cut", "treat.even_loudness": p.between(0.4, 1),
-            "order.palette": p.one([1, 2, 3, 4]), "chance.distortion": p.between(0.3, 0.6 + 0.4 * p.wild),
-            "amount.distortion": p.between(12, 20 + 14 * p.wild)}
+            "order.palette": p.one([1, 2, 3, 4]), **p.harsh(0.7)}
+
+
+def _on_strong_hits(p: Planner, leader: str) -> dict:
+    """A low sound under a structural recording plays at the times of its strong hits."""
+    if leader not in p.structure:
+        return {}
+    return {"rhythm.on": True, "rhythm.share": p.between(0.2, 0.5), "rhythm.follow": p.between(0.2, 0.6)}
 
 
 @sound("bass", _alone)
 def _bass(p: Planner) -> Recipe:
     name = p.cast("bass")
+    if name in p.structure:  # only if there is no other recording
+        values = {**p.kept(), "treat.transpose": p.one([-12, -19, -24]), "order.thin": p.between(0.2, 0.4)}
+        return p.recipe("bass", f"{p.label(name)}, same rhythm", [name], own=values)
     order = p.one([
         {**p.pattern((1,)), "order.pulses": p.one([3, 4, 5, 7])},
         {"order.method": "markov", "order.rhythm": "even", "order.step": p.one([2, 2, 4]), "order.rests": 0.2},
@@ -381,10 +492,10 @@ def _imprint_values(p: Planner, method: str, name: str) -> dict:
         "tone": {"imprint.detail": p.one([30, 50, 80]), "imprint.evened": p.between(0.7, 1)},
         "bands": {"imprint.bands": p.one([20, 40, 60]), "imprint.shift": p.one([0, 1, 2, 3]),
                   "imprint.evened": p.between(0.6, 1), "imprint.smoothing": p.one([2.0, 4.0, 12.0])},
-        "hits": {"imprint.decay": p.between(0.3, 1.6), "imprint.evened": p.between(0.6, 1)},
-        "moments": {"imprint.length": min(12.0, round(h.seconds, 2)), "imprint.evened": p.between(0.2, 0.8),
+        "hits": {"imprint.decay": p.between(0.3, 1.6), "imprint.evened": p.between(0.7, 0.9)},
+        "moments": {"imprint.length": min(12.0, round(h.seconds, 2)), "imprint.evened": p.between(0.05, 0.25),
                     "imprint.find": True},
-        "shared": {"imprint.balance": p.between(0.4, 0.65), "imprint.evened": p.between(0, 0.5)},
+        "shared": {"imprint.balance": p.between(0.4, 0.65), "imprint.evened": p.between(0, 0.3)},
     }[method]
     return out
 
@@ -397,7 +508,8 @@ def _imprint(method: str, word: str) -> None:
         own = {k: v for k, v in p.struck(name).items() if k.startswith("cut.")} if method == "hits" else {}
         return p.recipe(
             f"imprint-{method}", f"{p.label(name)} {word} {p.label(leader)}", [leader, name],
-            own=[{**p.drums(leader)[0], **p.effects("stutter", "reverse", chance=0.6)}, own],
+            own=[{**p.drums(leader)[0], **p.effects("stutter", "reverse", chance=0.6, to=leader)},
+                 {**own, **p.harsh()}],  # that of the leader acts before the imprint, this one after it
             between=_imprint_values(p, method, name), heard={"1": name},
         )
 
@@ -421,7 +533,7 @@ def _ducked(p: Planner) -> Recipe:
         own=[p.drums(leader)[0], {**_bass_values(p, name), "order.method": "euclid", "order.cycle": 16, "order.step": 1,
                                   "order.pulses": p.one([3, 4, 4, 6, 7])}],
         between={"control.on": True, "control.depth": p.between(12, 24), "control.range": 12.0,
-                 "control.release": p.between(60, 160)},
+                 "control.release": p.between(60, 160), **_on_strong_hits(p, leader)},
         heard={"0": p.label(leader), "1": p.label(name)},
     )
 
@@ -445,7 +557,7 @@ def _pair_low(p: Planner) -> Recipe:
     return p.recipe(
         "pair-low", f"{p.label(leader)} + low {p.label(name)}", [leader, name], own=[p.drums(leader)[0], own],
         between={"control.on": True, "control.depth": p.between(10, 18), "control.range": 12.0,
-                 "control.release": p.between(60, 160)},
+                 "control.release": p.between(60, 160), **_on_strong_hits(p, leader)},
         heard={"0": p.label(leader), "1": f"low {p.label(name)}"},
     )
 
@@ -491,7 +603,7 @@ def _exchange(p: Planner) -> Recipe:
     return p.recipe(
         "pair-exchange", f"{p.label(leader)} x {p.label(name)}", [leader, name],
         own=[p.drums(leader)[0], {**p.struck(name), **p.pattern((1, 2), name)}],
-        between={"match.on": True, "match.direction": "ab,ba", "match.share": p.between(0.4, 0.7),
+        between={"match.on": True, "match.direction": "ab" if leader in p.structure else "ab,ba", "match.share": p.between(0.4, 0.7),
                  "match.follow": 1.0, "control.on": True, "control.depth": 9.0},
         heard={"0": p.label(leader), "1": p.label(name)},
     )
@@ -555,10 +667,15 @@ def _break_up(p: Planner) -> Recipe:
     name = p.cast("break-up")
     own, _ = p.drums(name)
     strong = 0.5 + 0.5 * p.wild
+    bars = max(8, p.bars) if p.chance(0.6) else 16
+    if name in p.structure:  # its sound breaks up, and its rhythm stays
+        own = {k: v for k, v in own.items() if not k.startswith("chance.")} | {"treat.same": False}
+        own |= {f"chance.{effect}": strong * p.between(0.6, 1)
+                for effect in p.rng.permutation(["crush", "distortion", "ring", "filter"])[:2]}
+        return p.recipe("break-up", f"{p.label(name)} dissolves, returns", [name], bars, own=own)
     own |= {"order.phrase": p.one([1, 2]), "order.change": strong, "order.evolve": strong, "order.alike": 0.2,
             "treat.same": False, "chance.stutter": 0.5 * strong, "chance.reverse": 0.5 * strong,
             f"chance.{p.one(['pitch', 'crush', 'distortion', 'ring'])}": 0.6 * strong}
-    bars = max(8, p.bars) if p.chance(0.6) else 16
     return p.recipe("break-up", f"{p.label(name)} breaks, returns", [name], bars, own=own)
 
 
@@ -575,7 +692,7 @@ def _morph(p: Planner) -> Recipe:
     method = p.one(["tone", "tone", "bands", "bands", "shared"])
     return p.recipe(
         "morph", f"{p.label(leader)} into {p.label(name)}", [leader, name], max(8, p.bars),
-        own=[{**p.drums(leader)[0], "order.phrase": 2}, {}],
+        own=[{**p.drums(leader)[0], **({} if leader in p.structure else {"order.phrase": 2})}, {}],
         between={**_imprint_values(p, method, name), "imprint.keep": True},
     )
 
@@ -638,10 +755,12 @@ def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra
     more, so that each one can be used even if some of its sounds are dropped.
     """
     out = []
+    if planner.stream == 0 and wanted.get("drums"):
+        out += [recipe for name in planner.structure for recipe in close(planner, name)]
     for group, count in wanted.items():
         if not count:
             continue
-        names = [n for n, kind in SOUNDS.items() if kind.group == group]
+        names = [n for n, kind in SOUNDS.items() if kind.group == group and planner.possible(n)]
         weight = np.array([MIX[n].share for n in names])
         # Every kind of sound gets its share, so that no draw leaves one out.
         number = int(np.ceil(count * extra)) + 1
@@ -651,7 +770,9 @@ def draw_plan(planner: Planner, wanted: dict[str, int], needed: list[str], extra
     groups = [g for g, count in wanted.items() if count]
     for name in needed:
         for _ in range(each - sum(name in r.sources for r in out)):
-            names = [n for n, kind in SOUNDS.items() if kind.group in groups]
+            names = [n for n, kind in SOUNDS.items() if kind.group in groups and planner.possible(n, name)]
+            if not names:
+                break
             planner.wanted = name
             out.append(SOUNDS[planner.one(names)].plan(planner))
             planner.wanted = None

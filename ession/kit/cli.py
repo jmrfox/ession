@@ -52,6 +52,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add("--stems", action="store_true", help="Also write every track as a WAV file")
     add("--kind", action="append", default=[], metavar="FILE=KIND",
         help=f"Correct the kind of a file (can be repeated). Kinds: {', '.join(KINDS)}")
+    add("--structure", action="append", default=[], metavar="FILE",
+        help="A file whose hits keep their order and times, and which leads most of the others. "
+             "A part of its name is enough (can be repeated)")
     add("--listen", action="store_true", help="Only describe the files and stop")
     add("--workers", type=int, default=0, help="Processes that work at once (default: half of the cores, at most 4)")
     add("--again", type=Path, metavar="LIST", help="Make sounds from the list of an earlier project again")
@@ -96,6 +99,7 @@ def describe(heard: list, skipped: dict[str, str]) -> list[str]:
 def report(summary: dict) -> list[str]:
     """What the person should know about a finished project."""
     lines = [f"Skipped {name}: {why}." for name, why in summary["skipped"].items()]
+    lines += summary.get("remarks", [])
     unused = [r["name"] for r in summary["recordings"] if r.get("used") == 0]
     if unused:
         lines.append(f"No sound uses {', '.join(unused)}: there were too few places, or its sounds did not pass the tests.")
@@ -128,7 +132,8 @@ def main(argv: list[str] | None = None) -> int:
             settings = KitSettings(
                 tempo=args.tempo, sounds=int(args.sounds or 0), bars=args.bars, wild=args.wild, seed=args.seed,
                 groups=tuple(g.strip() for g in args.groups.split(",") if g.strip()) or tuple(GROUPS),
-                stems=args.stems, kinds=_pairs(args.kind, "--kind"), workers=args.workers)
+                stems=args.stems, kinds=_pairs(args.kind, "--kind"),
+                structure=tuple(args.structure), workers=args.workers)
             if args.listen:
                 for line in describe(*listen_to(args.places, settings, progress)):
                     log.info("%s", line)

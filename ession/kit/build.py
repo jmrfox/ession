@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import pickle
-import shutil
 import tempfile
 import time
 from collections import Counter
@@ -29,7 +28,7 @@ from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import listen
 from ession.kit.bench import Bench, material_file
-from ession.kit.choose import Measured, choose, measure, slow_copy
+from ession.kit.choose import Measured, audible, choose, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
@@ -66,6 +65,9 @@ class KitSettings:
     """Also write every track as a WAV file."""
     kinds: dict[str, str] = field(default_factory=dict)
     """Corrections: the kind (:data:`ession.kit.listen.KINDS`) of a file, by its name."""
+    structure: tuple[str, ...] = ()
+    """Files whose hits keep their order and times, and which lead most of the
+    others. A part of the file name is enough."""
     workers: int = 0
     """Processes that work at once. 0 is automatic."""
 
@@ -105,6 +107,7 @@ class _HearJob:
     kind: str | None = None
     start: float | None = None
     timing: str | None = None
+    structure: bool = False
 
 
 @dataclass
@@ -122,6 +125,8 @@ class _Made:
     measured: Measured | None
     files: dict[str, str]
     problem: str = ""
+    seconds: float = 0.0
+    """The time that it took to make the sound."""
 
 
 _benches: dict[tuple, tuple[Bench, dict]] = {}
@@ -134,6 +139,9 @@ def _hear(job: _HearJob) -> Heard | str:
         timing = job.timing or listen.timing_for(job.kind)
         material = listen.load(job.name, job.path, start, job.rate, timing)
         heard = listen.describe(material, job.name, job.path, start, timing, job.kind)
+        heard.structure = job.structure
+        if job.structure and not listen.steady(heard):  # an unsure tempo must not change its speed
+            material.tempo, material.beats, material.is_loop, heard.tempo = None, None, False, None
         with material_file(job.folder, job.name).open("wb") as file:
             pickle.dump(material, file, protocol=pickle.HIGHEST_PROTOCOL)
         np.save(Path(job.folder) / f"{job.name}.slow.npy", slow_copy(material.mono, job.rate))
@@ -144,6 +152,13 @@ def _hear(job: _HearJob) -> Heard | str:
 
 def _make(job: _MakeJob) -> _Made:
     """Make and measure one sound, and keep it in a file. A failure is reported."""
+    began = time.perf_counter()
+    made = _attempt(job)
+    made.seconds = round(time.perf_counter() - began, 2)
+    return made
+
+
+def _attempt(job: _MakeJob) -> _Made:
     key = (job.folder, job.tempo, job.rate)
     if key not in _benches:
         _benches.clear()
@@ -155,6 +170,7 @@ def _make(job: _MakeJob) -> _Made:
         for name in recipe.sources:
             if name not in slow:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
+        tracks = {name: audible(data, job.rate) for name, data in tracks.items()}
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
         files = {}
         if not found.problem:
@@ -299,8 +315,10 @@ def _hear_places(crew, places, settings, work, progress, end):
     names = listen.unique_names(paths)
     if unknown := set(settings.kinds) - set(names):
         raise ValueError(f"There is no recording {sorted(unknown)[0]!r} whose kind could be corrected.")
+    structure = listen.named(settings.structure, names)
     rate = common_rate(paths)
-    jobs = [_HearJob(name, str(path), str(work), rate, [settings.seed, i], settings.kinds.get(name))
+    jobs = [_HearJob(name, str(path), str(work), rate, [settings.seed, i], settings.kinds.get(name),
+                     structure=name in structure)
             for i, (name, path) in enumerate(names.items())]
     heard, failed = _listen(crew, jobs, progress, end)
     skipped |= failed
@@ -324,29 +342,34 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
             heard, skipped, rate = _hear_places(crew, places, s, work, progress, 0.2)
             tempo, origin = listen.choose_tempo(heard, s.tempo)
             count = s.count(len(heard))
-            wanted = shares(count, s.groups)
+            planner = Planner(heard, s.bars, s.wild, s.seed)
+            groups = tuple(g for g in s.groups if any(k.group == g and planner.possible(n) for n, k in SOUNDS.items()))
+            remarks = _remarks(heard, [g for g in s.groups if g not in groups])
+            if not groups:
+                raise ValueError(" ".join(remarks))
+            wanted = shares(count, groups)
             needed = [h.name for h in heard]
-            recipes = draw_plan(Planner(heard, s.bars, s.wild, s.seed), wanted, needed)
+            recipes = draw_plan(planner, wanted, needed)
             made = _make_all(crew, recipes, 0, work, tempo, rate, progress, 0.2, 0.8)
-            kept, dropped = _choose(recipes, made, wanted, needed)
+            kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
             missing = [n for n in needed if not any(n in recipes[i].sources for i in kept)]
             if len(kept) < count or missing:  # a second, smaller round
                 short = Counter(wanted) - Counter(recipes[i].group for i in kept)
                 more = draw_plan(Planner(heard, s.bars, s.wild, s.seed, 1), dict(short), missing, 2.0, 4)
                 made += _make_all(crew, more, len(recipes), work, tempo, rate, progress, 0.8, 0.93)
                 recipes += more
-                kept, dropped = _choose(recipes, made, wanted, needed)
+                kept, dropped = _choose(recipes, made, wanted, needed, planner.structure)
         if not kept:
             reasons = Counter(dropped.values()).most_common(3)
             raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
         progress(0.94, f"Writing {len(kept)} sounds into the project")
         summary = {
             "kind": "song kit", "seed": s.seed, "tempo": tempo, "tempo_origin": origin, "rate": rate,
-            "settings": {**asdict(s), "groups": list(s.groups)},
+            "settings": {**asdict(s), "groups": list(s.groups), "structure": list(s.structure)},
             "recordings": [{**h.values(), "roles": h.roles(),
                             "used": sum(h.name in recipes[i].sources for i in kept)} for h in heard],
-            "skipped": skipped,
-            "dropped": [{"reason": why, **recipes[i].as_dict()} for i, why in sorted(dropped.items())],
+            "structure": planner.structure, "remarks": remarks, "skipped": skipped,
+            "dropped": [{"reason": why, "seconds": made[i].seconds, **recipes[i].as_dict()} for i, why in sorted(dropped.items())],
         }
         kit = _write([(recipes[i], made[i]) for i in kept], summary, Path(out), f"{name}_seed{s.seed}", s, heard)
     kit.summary["seconds"] = round(time.time() - began, 1)
@@ -355,10 +378,28 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
     return kit
 
 
-def _choose(recipes, made, wanted, needed):
+def _remarks(heard: list[Heard], impossible: list[str]) -> list[str]:
+    """What a person should know about the structural recordings, or which ones could be marked."""
+    marked = [h for h in heard if h.structure]
+    out = [f"{h.name} has no steady rhythm that can be measured with certainty. Its hits keep their order and "
+           "times, but it is not fitted to the tempo, and its hits need not fall on the beats of the project."
+           for h in marked if not listen.steady(h)]
+    if impossible:
+        out.append("Every recording is structural. These groups need another recording and are left out: "
+                   f"{', '.join(GROUPS[g][0] for g in impossible)}.")
+    if not marked:
+        clear = sorted((h for h in heard if listen.steady(h) and h.certainty >= 0.6 and h.density >= 1),
+                       key=lambda h: (-h.roles()["rhythm"], h.name))[:3]
+        if clear:
+            out.append("These files have the clearest steady rhythm. You can mark them as structural, so that "
+                       f"their hits keep their order: {', '.join(h.name for h in clear)}.")
+    return out
+
+
+def _choose(recipes, made, wanted, needed, structure):
     empty = np.zeros(1)
     measured = [m.measured or Measured(m.problem, empty, 0, 0, 0, {}, {}) for m in made]
-    return choose(recipes, measured, wanted, needed)
+    return choose(recipes, measured, wanted, needed, tuple(structure))
 
 
 def _free(folder: Path, stem: str) -> str:
@@ -404,7 +445,8 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
                     dict.fromkeys(credit[n] for n in recipe.sources))}
                 audio.write(stems / f"{title.replace('/', '-')}.wav")
         m = made.measured
-        sounds.append({"number": position, "tracks": own, "pulse": m.pulse, "low_share": m.low, "filled": m.full, "peaks": list(m.peaks.values()), **recipe.as_dict()})
+        sounds.append({"number": position, "tracks": own, "seconds": made.seconds, "pulse": m.pulse, "low_share": m.low,
+                       "filled": m.full, "peaks": list(m.peaks.values()), **recipe.as_dict()})
     used = [n for n in credit if any(n in recipe.sources for recipe, _ in chosen)]
     tags = {"title": f"{stem} ({exact:.4f} BPM)", "comment": "Made from: " + "; ".join(credit[n] for n in used)}
     project = write_project(out / f"{stem}{EXTENSION}", tracks, exact, rate, tags)
@@ -451,7 +493,7 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
         work = Path(folder)
         with Crew(workers) as crew:
             jobs = [_HearJob(n, recordings[n]["path"], folder, old["rate"], [0], recordings[n]["kind"],
-                             recordings[n]["start"], recordings[n]["timing"]) for n in used]
+                             recordings[n]["start"], recordings[n]["timing"], recordings[n]["structure"]) for n in used]
             heard, skipped = _listen(crew, jobs, progress, 0.3)
             if skipped:
                 name, why = next(iter(skipped.items()))
@@ -486,10 +528,3 @@ def _change(values: dict, name: str, value: object) -> None:
     else:
         raise ValueError(f"This sound has no setting {name!r}. It has {', '.join(values)}.")
 
-
-def free_space(folder: str | Path) -> int:
-    """Free bytes on the disk that will hold a folder."""
-    place = Path(folder).resolve()
-    while not place.exists():
-        place = place.parent
-    return shutil.disk_usage(place).free

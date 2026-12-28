@@ -20,9 +20,10 @@ import numpy as np
 from scipy import fft
 from scipy.signal import resample_poly
 
+from ession.audio import Audio
 from ession.circular import filter_loop
 from ession.kit.recipes import MIX, Recipe
-from ession.looplab.analysis import spectral_flatness
+from ession.looplab.analysis import spectral_flatness, without_rumble
 
 LOUDNESS = {"textures": -23.0, "hits": -17.0}
 USUAL_LOUDNESS = -19.0
@@ -61,6 +62,21 @@ class Measured:
     """For each track, the factor that gives it its final level."""
     peaks: dict[str, float]
     """The highest sample of each track at that level."""
+
+
+def audible(data: np.ndarray, rate: int) -> np.ndarray:
+    """A finished track without what is too low to be heard.
+
+    Low sounds that were moved further down, and some effects, create new energy
+    below hearing. It would decide the level of the track, although nobody
+    hears it. The filter works twice, so it takes 6 decibels at 30 hertz and
+    about 24 at 15 hertz, but less than 2 at 45 hertz. If hardly anything is
+    left, the track is silent.
+    """
+    if not np.isfinite(data).all() or not np.any(data):
+        return data
+    out = without_rumble(without_rumble(Audio(data, rate, 32), 30.0), 30.0).data
+    return out if np.sum(out**2) > 1e-3 * np.sum(data**2) else np.zeros_like(data)
 
 
 def loudness(data: np.ndarray, rate: int) -> float:
@@ -133,6 +149,9 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
             problem = problem or "it is silent"
             gains[name] = peaks[name] = 0.0
             continue
+        power = np.sum(np.abs(fft.rfft(data, axis=0)) ** 2, axis=1)
+        if power[fft.rfftfreq(len(data), 1 / rate) > 40].sum() < 0.5 * power.sum():
+            problem = problem or "most of it is too low to be heard"
         wanted = LOUDNESS.get(recipe.group, USUAL_LOUDNESS)
         gains[name] = min(10 ** ((wanted - loudness(data, rate)) / 20), PEAK / peak)
         peaks[name] = round(peak * gains[name], 4)
@@ -162,6 +181,9 @@ def measure(tracks: dict[str, np.ndarray], recipe: Recipe, rate: int, bar: int,
             problem = "its end does not lead into its start"
     if not problem and _is_source(mono, recipe, rate, bar, sources):
         problem = "it is nearly the same as a recording"
+
+    if recipe.maker == "drums-kept":
+        problem = ""  # it is meant to be close to its recording
 
     # The pattern over one bar: the average of all bars, and how much they differ.
     bars = max(1, grid.shape[1] // 16)
@@ -219,23 +241,26 @@ def _part(sound: np.ndarray, source: np.ndarray) -> float:
 # ── Choosing the set ────────────────────────────────────────────
 
 
-def quality(recipe: Recipe, m: Measured) -> float:
+def quality(recipe: Recipe, m: Measured, chosen: bool = False) -> float:
     """A preference between candidates that passed, from about 0.2 to 1.
 
     A clear pulse and few pauses are preferred, except in single hits,
-    fills and swells, and a bass should be deep.
+    fills and swells, and a bass should be deep. If a person has ``chosen`` the
+    rhythm, it counts as clear, because a breakbeat repeats less evenly than a
+    machine.
     """
     if recipe.group == "hits" or recipe.maker in ("swell", "fill"):
         return 0.85
+    pulse = 1.0 if chosen else m.pulse
     if recipe.group == "bass":
-        value = 0.45 + 0.25 * m.pulse + 0.3 * min(1.0, 1.5 * m.low)
+        value = 0.45 + 0.25 * pulse + 0.3 * min(1.0, 1.5 * m.low)
     else:
-        value = 0.6 + 0.4 * m.pulse
+        value = 0.6 + 0.4 * pulse
     return value * (0.4 + 0.6 * min(1.0, m.full / 0.7))
 
 
 def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, int],
-           needed: list[str]) -> tuple[list[int], dict[int, str]]:
+           needed: list[str], structure: tuple[str, ...] = ()) -> tuple[list[int], dict[int, str]]:
     """The numbers of the kept candidates, and why each other one was dropped.
 
     The set grows one by one. The next sound is the one that differs most
@@ -243,6 +268,8 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
     recording that is not used yet counts more, and one that was used often counts
     less. The group that is most behind its share chooses next, and inside a
     group a kind of sound that has filled its own share waits for the others.
+    For each recording in ``structure``, the loop that is closest to it is always
+    kept, and using such a recording often does not count against a sound.
     """
     dropped = {i: m.problem for i, m in enumerate(measured) if m.problem}
     left = [i for i in range(len(recipes)) if i not in dropped]
@@ -263,11 +290,11 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
         return max(1, round(wanted.get(group, 0) * MIX[maker].share / total))
 
     def value(i: int) -> tuple[float, int]:
-        used = [uses[s] for s in set(recipes[i].sources)]
+        used = [uses[s] for s in set(recipes[i].sources) - set(structure)] or [fair / 2]
         fresh = 1 + sum(u == 0 for u in used)
         tired = 1 / (1 + (max(used) / fair) ** 2)
         full = 0.2 if sum(recipes[k].maker == recipes[i].maker for k in kept) >= room(recipes[i].maker) else 1
-        return round(min(distance[i], 2.0) * quality(recipes[i], measured[i]) * fresh * tired * full, 6), -i
+        return round(min(distance[i], 2.0) * quality(recipes[i], measured[i], recipes[i].sources[0] in structure) * fresh * tired * full, 6), -i
 
     def take(i: int) -> None:
         kept.append(i)
@@ -277,10 +304,13 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
             if len(measured[j].features) == len(measured[i].features):
                 gap = float(np.linalg.norm(measured[i].features - measured[j].features))
                 distance[j] = min(distance[j], gap)
-                if gap < TWIN:
+                if gap < TWIN and j not in must:
                     left.remove(j)
                     dropped[j] = "it is nearly the same as another sound"
 
+    must = [i for i in left if recipes[i].values.get("first")]
+    for i in must[:count]:
+        take(i)
     while len(kept) < count and left:
         open_ = [g for g in wanted if have(g) < wanted[g] and any(recipes[i].group == g for i in left)]
         # When a group has too few good candidates, the others fill its places.
@@ -292,7 +322,7 @@ def choose(recipes: list[Recipe], measured: list[Measured], wanted: dict[str, in
         options = [i for i in left if name in recipes[i].sources]
         if uses[name] or not options:
             continue
-        spare = [i for i in kept if all(uses[s] > 1 for s in set(recipes[i].sources))]
+        spare = [i for i in kept if i not in must and all(uses[s] > 1 for s in set(recipes[i].sources))]
         new = max(options, key=value)
         same = [i for i in spare if recipes[i].group == recipes[new].group] or spare
         if len(kept) >= count:
