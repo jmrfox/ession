@@ -4,7 +4,7 @@ import soundfile as sf
 
 from ession import Audio
 
-from conftest import SR
+from conftest import SR, save_m4a
 
 
 def ramp(n=100, sr=SR):
@@ -49,6 +49,25 @@ def test_silence():
 
 
 # ── Reading and writing ─────────────────────────────────────────
+
+
+def test_reads_m4a_with_exact_start_and_tags(tmp_path):
+    click = np.zeros((SR, 2))
+    click[SR // 2 : SR // 2 + 200] = 0.8, 0.4  # the right channel is quieter
+    audio = Audio.read(save_m4a(tmp_path / "click.m4a", click, SR, title="Klick ä", artist="me", comment="CC0"))
+    assert audio.sample_rate == SR and audio.channels == 2
+    assert len(audio) == SR
+    left, right = np.abs(audio.data).T
+    assert abs(int(np.argmax(left > 0.4)) - SR // 2) < 20
+    assert right.max() < 0.75 * left.max()
+    assert audio.metadata == {"title": "Klick ä", "artist": "me", "comment": "CC0"}
+
+
+def test_damaged_m4a_is_named(tmp_path):
+    path = tmp_path / "song.m4a"
+    path.write_bytes(b"\0" * 100)
+    with pytest.raises(ValueError, match="song.m4a could not be read as sound"):
+        Audio.read(path)
 
 
 @pytest.mark.parametrize("bit_depth, tol", [(16, 1e-4), (24, 1e-6), (32, 1e-7)])

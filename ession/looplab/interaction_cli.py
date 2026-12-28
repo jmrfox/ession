@@ -67,7 +67,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     add = parser.add_argument
-    add("inputs", type=Path, nargs="*", help="Two or more sound files (WAV, FLAC or MP3)")
+    add("inputs", type=Path, nargs="*", help="Two or more sound files (WAV, FLAC, MP3, M4A and others)")
     add("--preset", choices=PRESETS_BETWEEN, default="all", help="Default: all")
     add("--set", action="append", default=[], metavar="NAME=VALUE",
         help="Change one setting (can be repeated)")

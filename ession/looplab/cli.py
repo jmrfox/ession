@@ -67,7 +67,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         prog="loop_lab", description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("input", type=Path, nargs="?", help="Sound file (WAV, FLAC or MP3)")
+    parser.add_argument("input", type=Path, nargs="?", help="Sound file (WAV, FLAC, MP3, M4A and others)")
     parser.add_argument("--preset", choices=PRESETS, default="rearrange", help="Default: rearrange")
     parser.add_argument("--set", action="append", default=[], metavar="NAME=VALUE",
                         help="Change one setting (can be repeated)")

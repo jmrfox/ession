@@ -11,6 +11,7 @@ import httpx
 import numpy as np
 import pytest
 import soundfile as sf
+from conftest import save_m4a
 from test_looplab import SR, drone, drum_loop
 
 from ession import Audio
@@ -67,8 +68,13 @@ def test_load_source_explains_bad_files(tmp_path):
         session.load_source(tmp_path / "missing.wav")
     other = tmp_path / "notes.txt"
     other.write_text("hello")
-    with pytest.raises(ValueError, match="WAV, FLAC or MP3"):
+    with pytest.raises(ValueError, match="Use a sound file"):
         session.load_source(other)
+
+
+def test_load_source_reads_m4a(tmp_path):
+    path = save_m4a(tmp_path / "phone.m4a", np.sin(np.arange(SR) / 5), SR)
+    assert session.load_source(path).audio.sample_rate == SR
 
 
 def test_load_source_explains_damaged_and_surround_files(tmp_path):

@@ -18,7 +18,7 @@ The address 127.0.0.1 always means "this computer", so other computers cannot op
 
 ## 1. Choose a source
 
-Drop a WAV, FLAC or MP3 file onto the page, or type its path and press **Open this path**. Your file is only read, never changed.
+Drop a sound file (WAV, FLAC, MP3, M4A, OGG or AIFF) onto the page, or type its path and press **Open this path**. Your file is only read, never changed.
 
 - **Timing** says whether the recording has a tempo of its own: *steady* (one exact tempo), *loose* (a human player, whose beats may drift) or *no tempo* (a drone or a field recording). *Automatic* uses the suggestion that the page shows below. It says how regular the hits are and how regular they must be to rule out chance. It is only a suggestion, so choose what you hear.
 - **Source tempo** is the tempo of this recording. At 0 it comes from the file name or is measured. A measured tempo can be half or twice the right one, so type the right number if you know it.

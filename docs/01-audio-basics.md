@@ -68,7 +68,7 @@ The **bit depth** $b$ is how many binary digits store each sample. Rounding to $
 
 | Call | What it does |
 | --- | --- |
-| `Audio.read(path)` | Reads a sound file. **Limitation:** only mono and stereo files are accepted. |
+| `Audio.read(path)` | Reads a sound file: WAV, FLAC, MP3, M4A, OGG, AIFF and some others. **Limitation:** only mono and stereo files are accepted. |
 | `audio.write(path)` | Writes a file and creates the folder if needed. It replaces an existing file without asking. |
 | `audio.trim(start, end)` | Returns a new clip between two times in seconds. A negative time counts from the end, because Python slicing works that way. It adds no fade, so a cut in the middle of a wave can click. |
 | `Audio.concatenate(a, b, ...)` | Joins clips end to end, with no fade between them. |
