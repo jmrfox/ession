@@ -30,7 +30,7 @@ If a drum loop only changes the volume of a drone, you hear a drone that becomes
 | `moments` | `imprint-moments` | the leader is rebuilt from short moments of the follower | a long recording with many different sounds |
 | `shared` | `imprint-shared` | only the frequencies that both contain at the same moment remain | a sound that is as rich as the leader |
 
-The presets work with any recordings. They come from a trial in which the person for whom this program was made liked the results of these five methods best. **Limitation:** this is the judgement of one listener about a few recordings.
+The presets work with any recordings. They come from a trial in which the person for whom this program was made liked the results of these five methods best. I compared the presets with the liked sounds by measurement, given the same drum loops. The balance of low and high frequencies is close to that of the liked sounds in all five. Differences that remain come mainly from the passage of the follower, which the program chooses itself. **Limitation:** this is the judgement of one listener about a few recordings.
 
 ## What happens to the tracks
 
@@ -71,11 +71,11 @@ With a shift of 6, each band of the leader opens the follower's band six places 
 
 ### Thrown in
 
-If a short click is played in a room, the room answers with an echo $h(t)$. **Convolution** lets every single sample of a sound start its own copy of this echo. Here each hit $x_i$ of the leader gets one of the eight loudest pieces $h_j$ of the follower, in turn:
+If a short click is played in a room, the room answers with an echo $h(t)$. **Convolution** lets every single sample of a sound start its own copy of this echo. Here each hit $x_i$ of the leader gets one of the eight loudest strikes $h_j$ of the follower, in turn:
 
 $$y(t) = \sum_i (x_i * h_{j(i)})(t).$$
 
-The piece fades by 60 decibels, which is to one thousandth, in `decay` seconds. Convolution multiplies the two spectra, and most sounds are strongest in the bass, so the result would be dull. **Even out** therefore flattens the pieces completely at 1, and the leader half as much.
+If the follower's track is used, a strike is one of its pieces. If a passage is used, a strike rings on as it was recorded, also over the next hit, and strikes start at least 0.25 seconds apart. It stops where an excluded piece begins. The strike fades by 60 decibels, which is to one thousandth, in `decay` seconds. Convolution multiplies the two spectra, and most sounds are strongest in the bass, so the result would be dull. **Even out** therefore flattens the strikes completely at 1, and the leader half as much.
 
 ### Rebuilt from moments
 
@@ -159,7 +159,7 @@ The functions in `ession.imprint` work without the loop lab. They take two loops
 
 - [`ession/imprint.py`](../ession/imprint.py) holds the five methods, [`ession/circular.py`](../ession/circular.py) the tools that treat a loop as a circle, and [`ession/looplab/imprinting.py`](../ession/looplab/imprinting.py) the settings, the presets and the passages.
 - A window that reaches over the end of the loop reads on from its start, so an imprint repeats without a click.
-- Everything below 25 hertz is removed from both sounds first. It cannot be heard, and one recording in the trial had most of its energy there.
+- Everything below 25 hertz is removed from both sounds first, and from the imprint. It cannot be heard, and one recording in the trial had most of its energy there.
 - Analyses and finished imprints are kept while a set of variations is made. If you change only the amount or the volume in steps, the imprint is computed once.
 
 Computing times on one desktop computer, for real recordings and without the time for cutting them:
@@ -183,8 +183,8 @@ Computing times on one desktop computer, for real recordings and without the tim
 
 ## References
 
-- J. Driedger, T. Prätzlich and M. Müller, "Let it Bee: towards NMF-inspired audio mosaicing", *Proceedings of ISMIR* (2015), for rebuilding from moments.
+- J. Driedger, T. Prätzlich and M. Müller, "Let it Bee: towards NMF-inspired audio mosaicing", *Proceedings of ISMIR* (2015), 350–356, for rebuilding from moments.
 - D. D. Lee and H. S. Seung, "Learning the parts of objects by non-negative matrix factorization", *Nature* 401 (1999), 788–791, for the update of the amounts.
 - H. Dudley, "Remaking speech", *Journal of the Acoustical Society of America* 11 (1939), 169–177, for the vocoder.
 
-I checked the details of the last two works against the Crossref catalogue. It does not list the first, whose details I give from memory. I did not read the works again for this page. The formulas describe the code, and the tests check it with synthetic sounds.
+I checked the details of the last two works against the Crossref catalogue, and those of the first with a web search. I did not read the works again for this page. The formulas describe the code, and the tests check it with synthetic sounds.
