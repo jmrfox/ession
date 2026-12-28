@@ -25,6 +25,11 @@ Two or more recordings that act on each other are a separate command:
 ``uv run scripts/loop_lab.py --interact drums.wav bass.wav`` (add
 ``--help`` for its settings).
 
+To mix chosen loops in Audacity, a free sound editor, write a project file
+with one track for each recording or voice: ``uv run scripts/loop_lab.py
+--audacity audio/loops/my_break --choose 2`` (add ``--help`` for its
+settings).
+
 The older automatic drum kit, which is still in development, is a
 separate command: ``uv run scripts/loop_lab.py --auto-kit my_break.wav``
 (add ``--help`` for its settings).
@@ -40,7 +45,7 @@ from pathlib import Path
 import soundfile as sf
 
 from ession.audio import Audio
-from ession.looplab import autokit_cli, interaction_cli
+from ession.looplab import autokit_cli, interaction_cli, project
 from ession.looplab.autokit_cli import default_out_dir
 from ession.looplab.cutting import describe_timing, prepare
 from ession.looplab.slice_output import write_slices
@@ -101,6 +106,9 @@ def main(argv: list[str] | None = None) -> int:
     if "--interact" in argv:
         argv.remove("--interact")
         return interaction_cli.main(argv)
+    if "--audacity" in argv:
+        argv.remove("--audacity")
+        return project.main(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     args = parse_args(argv)
     try:

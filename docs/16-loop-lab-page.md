@@ -61,9 +61,11 @@ Press **Save favourites** to save every ticked loop. The default folder is `audi
 
 The sound files keep the `artist` and `comment` tags of your recording. Freesound puts its credit line there.
 
+Tick **Also save an Audacity project** to get one more file in each folder, which ends in `.aup3`. It has one track for each recording or voice, with the right tempo and the credits. **Add the mix to the project, muted** adds the mix for comparison.
+
 ## Using the loops in Audacity
 
-Set the tempo of the project to the **exact tempo** shown above the players, and not to the rounded one in the file name. If a loop has several voices, import them all at time zero. Together at full volume they make the mix.
+The easiest way is the project file described above. [Page 19](19-audacity-projects.md) explains it, and what Audacity 4 asks when you open it. If you prefer to import the sound files yourself, set the tempo of the project to the **exact tempo** shown above the players, and not to the rounded one in the file name. If a loop has several voices, import them all at time zero. Together at full volume they make the mix.
 
 ## Two recordings
 

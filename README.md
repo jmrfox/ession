@@ -54,6 +54,7 @@ necessary.
 | `LSystem` | Rewrites a short text again and again with rules, so it grows in a self-similar (fractal) way, then reads it as a melody: play a note or rest, step up or down a scale, make notes longer or shorter, and return to an earlier pitch. |
 | `ToneGraph` | A network of pitches joined by one-way, weighted arrows. Makes melodies by a random walk (heavier arrows are more likely), the shortest or most likely route between two pitches, or an Eulerian path (a route that uses every arrow once). |
 | `ession.looplab` | The loop lab: cuts one recording into pieces, puts them in a new order, optionally changes them, and writes the result as exact loops (see below). |
+| `ession.audacity` | Writes an Audacity project from a list of tracks, with volume, left-right position and start time for each (see below). |
 
 ## Examples
 
@@ -293,6 +294,25 @@ suggests one of the three, and you decide. The suggestion can be wrong, above
 all for blurred recordings. The command line accepts up to eight recordings.
 [Page 18 of the guide](docs/18-two-recordings.md) explains the controls and
 their mathematics.
+
+### An Audacity project from a set of sounds
+
+[Audacity](https://www.audacityteam.org) is a free program for editing and
+mixing sound. ession can write a project file for it, with one named track for
+each sound. ession does not control Audacity: you open the file yourself.
+
+After you have listened to the variations of the loop lab, choose one by its
+number:
+
+```sh
+uv run scripts/loop_lab.py --audacity audio/loops/drums_machine --choose 2
+```
+
+On the page, tick **Also save an Audacity project** before you save your
+favourites. From your own code, `write_project` in `ession.audacity` takes any
+list of tracks. The file ends in `.aup3`. Audacity 3.7 opens it directly, and
+Audacity 4 first makes a converted copy. Older versions cannot open it.
+[Page 19 of the guide](docs/19-audacity-projects.md) explains the details.
 
 ### Example scripts in `scripts/`
 

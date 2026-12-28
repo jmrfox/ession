@@ -1,6 +1,6 @@
 # 18. Two recordings that act on each other
 
-Previous: [The auto kit](17-auto-kit.md) · [Index](README.md)
+Previous: [The auto kit](17-auto-kit.md) · [Index](README.md) · Next: [Audacity projects](19-audacity-projects.md)
 
 ## The idea
 
@@ -191,7 +191,7 @@ uv run scripts/loop_lab.py --interact drums.wav drone.flac --preset open --timin
 
 - `tempo.py` judges and tracks tempos, `interaction.py` holds the three interactions, and `interaction_output.py` writes the files.
 - Each variation gives `v01_mix.wav`, `v01_A_<name>.wav`, `v01_B_<name>.wav` and so on. `loops.json` lists the files, the project tempo, every setting and every event, and `index.html` plays the files. The `artist` and `comment` tags of every file name *all* sources, because a track of A can contain pieces of B. **Limitation:** the program copies the credits and does not check the licences. If one source forbids commercial use, so does the result.
-- In Audacity, set the project to the **exact tempo** that is shown, and import the tracks at time zero. The mix is only for listening, so do not import it as well. Writing an Audacity project is not done yet.
+- To mix a variation in Audacity, write a project file: `uv run scripts/loop_lab.py --audacity audio/loops/drums_bass --choose 2` ([page 19](19-audacity-projects.md)). To import the files yourself instead, set the project to the **exact tempo** that is shown, and import the tracks at time zero. The mix is only for listening, so do not import it as well.
 - Adding a recording does not change the random choices of the others.
 - **Limitation:** every bar has four beats, and pitches and keys of the recordings are not adjusted to each other.
 

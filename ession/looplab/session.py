@@ -42,6 +42,7 @@ from ession.looplab.interaction_output import (
 )
 from ession.looplab.output import render_page, write_loops
 from ession.looplab.pitch_track import note_name
+from ession.looplab.project import save_project
 from ession.looplab.render import LoopSettings, make_loops, style_tempo
 from ession.looplab.slice_output import credit_of, render_slices_page, write_slices
 from ession.looplab.slicer import SliceSettings, key_remark, make_slices
@@ -211,12 +212,17 @@ def new_folder(parent: Path, name: str, always_number: bool = False) -> Path:
             number += 1
 
 
-def save_favourite(favourite: Favourite, destination: Path) -> Path:
+def save_favourite(
+    favourite: Favourite, destination: Path, project: bool = False, mix: bool = False
+) -> Path:
     """Copy one favourite into a new folder inside ``destination``.
 
     The folder gets the mix, every layer, ``loops.json`` (all settings
     and the source's credit) and ``index.html``, a page to play it.
-    Returns the folder. Nothing that already exists is overwritten.
+    With ``project`` it also gets an Audacity project with one track for
+    each recording or voice, and with ``mix`` that project has the mix as a
+    muted track. Returns the folder. Nothing that already exists is
+    overwritten.
     """
     entry, summary = favourite.entry, favourite.loops.summary
     stem = summary.get("folder_name") or default_out_dir(Path(summary["source"])).name
@@ -232,14 +238,17 @@ def save_favourite(favourite: Favourite, destination: Path) -> Path:
         own = {**summary, "variations": [entry]}
         (folder / "loops.json").write_text(json.dumps(own, indent=2), encoding="utf-8")
         (folder / "index.html").write_text(PAGES[own.get("kind")](own), encoding="utf-8")
-    except OSError:
+        if project:
+            save_project(folder, own, [entry], mix=mix)
+    except Exception:
         shutil.rmtree(folder, ignore_errors=True)  # only the folder made above
         raise
     return folder
 
 
 def save_favourites(
-    marks: dict[str, Favourite], ticked: list[str], destination: Path
+    marks: dict[str, Favourite], ticked: list[str], destination: Path,
+    project: bool = False, mix: bool = False,
 ) -> tuple[list[Path], dict[str, Favourite], str]:
     """Save the ticked favourites and take them out of ``marks``.
 
@@ -251,8 +260,8 @@ def save_favourites(
     saved, left = [], dict(marks)
     for label in ticked:
         try:
-            saved.append(save_favourite(marks[label], destination))
-        except OSError as err:
+            saved.append(save_favourite(marks[label], destination, project, mix))
+        except (OSError, ValueError) as err:
             return saved, left, f"{label} could not be saved: {err}"
         del left[label]
     return saved, left, ""
