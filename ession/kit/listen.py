@@ -8,7 +8,7 @@ everywhere in the loop lab.) The measurements lead to two results:
   correct it.
 - Its **roles**: numbers from 0 to 1 that say how well it could serve as
   the rhythm, the bass, the sustained sound and so on. The planner
-  (:mod:`ession.kit.plan`) chooses with them. A recording can be good at
+  (:mod:`ession.kit.recipes`) chooses with them. A recording can be good at
   several roles.
 """
 
@@ -233,12 +233,18 @@ def find_files(places: Iterable[str | Path]) -> tuple[list[Path], dict[str, str]
 
 
 def unique_names(paths: list[Path]) -> dict[str, Path]:
-    """A different name for every file, also if folders hold equal names."""
+    """A different name for every file, also if folders hold equal names.
+
+    Names that differ only in capital letters count as equal, because the
+    working files are named after them, and Windows does not tell such names apart.
+    """
     out: dict[str, Path] = {}
+    taken = set()
     for path in paths:
         name, number = path.name, 2
-        while name in out:
+        while name.lower() in taken:
             name, number = f"{path.stem} ({number}){path.suffix}", number + 1
+        taken.add(name.lower())
         out[name] = path
     return out
 

@@ -368,6 +368,39 @@ def test_what_is_too_low_to_be_heard_is_removed():
     assert "too low" in measure(low, recipe(), RATE, 2 * RATE, {}).problem
 
 
+def test_a_bass_that_is_not_low_is_dropped(tmp_path):
+    """Only a few moments of this bright recording have a clear pitch, so moving it down does not make it a bass."""
+    bright = np.diff(noise(6), append=0) * 0.2 * (np.sin(2 * np.pi * 2 * np.arange(6 * RATE) / RATE) > 0)
+    bright[: 2 * RATE] += tone(2)
+    save(tmp_path, "bright.wav", bright)
+    name = "bright.wav"
+    job = build._HearJob(name, str(tmp_path / name), str(tmp_path), RATE, [0])
+    assert not isinstance(build._hear(job), str)
+    own = {"cut.method": "equal", "cut.count": 24, "treat.transpose": -12, "treat.fit": "cut", "order.method": "shuffle"}
+    bright_bass = Recipe("bass", "bass", "", [name], 2, 1, {"own": own})
+    made = build._make(build._MakeJob(0, bright_bass, str(tmp_path), 120.0, RATE))
+    assert made.problem == "it is not low enough for a bass" and not made.files
+    assert build._make(build._MakeJob(0, bright_bass, str(tmp_path), 120.0, RATE, test=False)).files  # asked for by name
+    bright_bass.group = "percussion"
+    assert build._make(build._MakeJob(0, bright_bass, str(tmp_path), 120.0, RATE)).files
+    assert "Bass" in build._empty({"drums": 2, "bass": 1}, ["drums"])[0]
+
+
+def test_names_that_differ_only_in_capitals_get_a_number(tmp_path):
+    paths = [tmp_path / "a" / "Kick.wav", tmp_path / "b" / "kick.wav", tmp_path / "c" / "kick (2).wav"]
+    names = hearing.unique_names(paths)
+    assert list(names.values()) == paths
+    assert len({n.lower() for n in names}) == 3
+
+
+def test_a_file_that_breaks_off_is_explained(tmp_path):
+    path = save(tmp_path, "tone.flac", tone(3))
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2] + bytes(3000))
+    assert build._hear(build._HearJob("tone.flac", str(path), str(tmp_path), RATE, [0])) \
+        == "it is damaged and cannot be read to its end"
+
+
 def test_likeness_finds_a_passage():
     x = noise(4, 1).astype(np.float32)
     assert likeness(0.1 * x[20000:40000], x) == pytest.approx(1, abs=0.01)
@@ -446,6 +479,25 @@ def test_command(sounds, tmp_path, caplog):
     assert main([str(sounds), "--listen", "--workers", "1", "--kind", "knock.wav=tonal"]) == 0
     assert "knock.wav: tonal" in caplog.text
     assert main([str(tmp_path / "nothing")]) == 2
+
+
+@pytest.mark.parametrize("extra, text", [
+    (["--sounds", "abc"], "whole numbers after --sounds, not 'abc'"), (["--sounds", "3,7"], "belong to --again"),
+    (["--out", "beat one.wav"], "is a file"), (["--again", "beat one.wav", "--sounds", "1"], "is not the list of a song kit"),
+])
+def test_wrong_input_is_explained_at_once(sounds, caplog, monkeypatch, extra, text):
+    monkeypatch.chdir(sounds)
+    monkeypatch.setattr(build, "_hear_places", None)  # nothing may start
+    assert main([str(sounds), *extra]) == 2
+    assert text in caplog.text
+
+
+def test_stopping_the_command_gives_a_clear_message(sounds, tmp_path, caplog, monkeypatch):
+    def stop(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(build, "_make_all", stop)
+    assert main([str(sounds), "--out", str(tmp_path / "x"), "--workers", "1"]) == 130
+    assert "Stopped" in caplog.text and not (tmp_path / "x").exists()
 
 
 # ── The page ────────────────────────────────────────────────────

@@ -77,6 +77,13 @@ def _pairs(texts: list[str], option: str) -> dict[str, str]:
     return out
 
 
+def _numbers(text: str) -> list[int]:
+    parts = [part.strip() for part in text.split(",") if part.strip()]
+    if wrong := [part for part in parts if not part.isdecimal()]:
+        raise ValueError(f"Write whole numbers after --sounds, not {wrong[0]!r}")
+    return [int(part) for part in parts]
+
+
 def project_name(places: list[Path]) -> str:
     """The name of the folder, or that of the first file's folder, as a safe file name."""
     first = places[0].resolve()
@@ -125,12 +132,14 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         if args.again:
-            numbers = [int(n) for n in args.sounds.split(",") if n.strip()]
-            kit = make_again(args.again, numbers, args.out, args.variations, _pairs(args.set, "--set"),
+            kit = make_again(args.again, _numbers(args.sounds), args.out, args.variations, _pairs(args.set, "--set"),
                              args.stems, args.workers, progress)
         else:
+            count = _numbers(args.sounds) or [0]
+            if len(count) > 1:
+                raise ValueError("Write one number after --sounds. Several numbers belong to --again.")
             settings = KitSettings(
-                tempo=args.tempo, sounds=int(args.sounds or 0), bars=args.bars, wild=args.wild, seed=args.seed,
+                tempo=args.tempo, sounds=count[0], bars=args.bars, wild=args.wild, seed=args.seed,
                 groups=tuple(g.strip() for g in args.groups.split(",") if g.strip()) or tuple(GROUPS),
                 stems=args.stems, kinds=_pairs(args.kind, "--kind"),
                 structure=tuple(args.structure), workers=args.workers)
@@ -144,6 +153,9 @@ def main(argv: list[str] | None = None) -> int:
     except (ValueError, OSError, sf.LibsndfileError) as err:
         log.error("%s", err)
         return 2
+    except KeyboardInterrupt:
+        log.error("\nStopped before the project was finished. Earlier projects are unchanged.")
+        return 130
     for line in report(kit.summary):
         log.info("%s", line)
     log.info("Audacity project: %s", kit.project.resolve())

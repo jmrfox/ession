@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import pickle
+import signal
 import tempfile
 import time
 from collections import Counter
@@ -28,7 +29,7 @@ from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.kit import listen
 from ession.kit.bench import Bench, material_file
-from ession.kit.choose import Measured, audible, choose, measure, slow_copy
+from ession.kit.choose import BASS_LOW, Measured, audible, choose, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
@@ -146,6 +147,8 @@ def _hear(job: _HearJob) -> Heard | str:
             pickle.dump(material, file, protocol=pickle.HIGHEST_PROTOCOL)
         np.save(Path(job.folder) / f"{job.name}.slow.npy", slow_copy(material.mono, job.rate))
         return heard
+    except sf.LibsndfileError:
+        return "it is damaged and cannot be read to its end"
     except Exception as err:  # one bad file must not stop the others
         return str(err).rstrip(".") or repr(err)
 
@@ -172,6 +175,8 @@ def _attempt(job: _MakeJob) -> _Made:
                 slow[name] = np.load(Path(job.folder) / f"{name}.slow.npy")
         tracks = {name: audible(data, job.rate) for name, data in tracks.items()}
         found = measure(tracks, recipe, job.rate, bench.bar, {n: slow[n] for n in recipe.sources} if job.test else {})
+        if job.test and recipe.group == "bass" and not found.problem and found.low < BASS_LOW:
+            found.problem = "it is not low enough for a bass"
         files = {}
         if not found.problem:
             for i, (name, data) in enumerate(tracks.items()):
@@ -201,6 +206,11 @@ def _one_thread():
                 os.environ[name] = value
 
 
+def _leave_stopping() -> None:
+    """Ctrl+C reaches every process. Only the first one answers it, and then ends the others."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+
+
 class Crew:
     """Runs jobs in several processes. If a process dies, new ones go on."""
 
@@ -228,7 +238,7 @@ class Crew:
             if not left:
                 return
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(self.workers)
+                self._pool = self._pool or ProcessPoolExecutor(self.workers, initializer=_leave_stopping)
                 futures = {self._pool.submit(work, job): i for i, job in left.items()}
             try:
                 for future in as_completed(futures):
@@ -241,7 +251,7 @@ class Crew:
         # Something keeps stopping the processes. Alone, each job can only stop itself.
         for i, job in left.items():
             with _one_thread():
-                self._pool = self._pool or ProcessPoolExecutor(1)
+                self._pool = self._pool or ProcessPoolExecutor(1, initializer=_leave_stopping)
             try:
                 result = self._pool.submit(work, job).result()
             except BrokenProcessPool:
@@ -335,6 +345,8 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
     """Make a project from folders and files. Nothing in ``out`` is replaced."""
     s = settings or KitSettings()
     s.validate()
+    if Path(out).is_file():  # said now, and not after minutes of work
+        raise ValueError(f"{out} is a file. Choose a folder for the project.")
     began = time.time()
     with tempfile.TemporaryDirectory(prefix="ession_kit_", ignore_cleanup_errors=True) as folder:
         work = Path(folder)
@@ -362,6 +374,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
         if not kept:
             reasons = Counter(dropped.values()).most_common(3)
             raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
+        remarks += _empty(wanted, [recipes[i].group for i in kept])
         progress(0.94, f"Writing {len(kept)} sounds into the project")
         summary = {
             "kind": "song kit", "seed": s.seed, "tempo": tempo, "tempo_origin": origin, "rate": rate,
@@ -394,6 +407,12 @@ def _remarks(heard: list[Heard], impossible: list[str]) -> list[str]:
             out.append("These files have the clearest steady rhythm. You can mark them as structural, so that "
                        f"their hits keep their order: {', '.join(h.name for h in clear)}.")
     return out
+
+
+def _empty(wanted: dict[str, int], groups: list[str]) -> list[str]:
+    """A sentence about the groups of which no sound passed the tests."""
+    empty = [GROUPS[g][0] for g, count in wanted.items() if count and g not in groups]
+    return [f"No sound of these groups passed the tests, so they are empty: {', '.join(empty)}."] if empty else []
 
 
 def _choose(recipes, made, wanted, needed, structure):
@@ -471,7 +490,7 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
         old = json.loads(listing.read_text(encoding="utf-8"))
         known = {entry["number"]: entry for entry in old["sounds"]}
         recordings = {r["name"]: r for r in old["recordings"]}
-    except (json.JSONDecodeError, KeyError, TypeError) as err:
+    except (json.JSONDecodeError, UnicodeDecodeError, KeyError, TypeError) as err:
         raise ValueError(f"{listing} is not the list of a song kit.") from err
     if wrong := [n for n in numbers if n not in known]:
         raise ValueError(f"The list has no sound {wrong[0]}. It has the numbers 1 to {len(known)}.")
