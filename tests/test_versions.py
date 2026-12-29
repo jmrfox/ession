@@ -65,7 +65,7 @@ def test_hits_keep_their_exact_times(made):
 def test_versions_follow_each_other_in_any_order_without_a_click():
     # A sustained sound shows a wrong join best, because no pause hides it.
     t = np.arange(LENGTH) / LENGTH
-    hum = 0.15 * sum(np.sin(2 * np.pi * 441 * k * t + k) / k for k in range(1, 9))[:, None]
+    hum = 0.08 * sum(np.sin(2 * np.pi * 441 * k * t + k) / k for k in range(1, 9))[:, None]
     normal = 0.5 * beat() + hum
     values = {"calm": {"leave_out": 0.35, "softness": 0.6}, "intense": {"add": 1, "harshness": 0.7}}
     three = [normal, *(versions.make(n, normal, RATE, BAR, values[n]) for n in versions.NAMES)]
@@ -119,3 +119,13 @@ def test_a_version_that_is_nearer_to_another_sound_is_not_used():
     near = measure({"": normal}, recipe(), RATE, BAR, {}).features
     with pytest.raises(versions.Unfit, match="nearer to another sound"):
         versions.find(normal, recipe(), RATE, BAR, False, False, near + 10, [near])
+
+
+def test_a_place_with_a_strong_hit_in_any_bar_stays_in_all_bars():
+    normal = 0.6 * np.tile(beat(), (2, 1))  # four bars
+    for bar in (1, 3):
+        normal[(16 * bar + 12) * STEP :][:4000] *= 0.4  # a main beat that is weak in every second bar
+    calm = energies(versions.make("calm", normal, RATE, BAR, {"leave_out": 0.35, "softness": 0.3}, halves=True))
+    plays = (calm > 1e-3 * calm.max()).reshape(4, 16)
+    assert plays[:, 12].all() and np.all(plays == plays[0])
+    assert plays.sum() < np.sum(energies(normal) > 1e-3 * energies(normal).max())

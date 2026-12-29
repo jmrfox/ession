@@ -7,8 +7,8 @@ and an **intense** one with more hits and a harsher tone.
 Both are made from the finished loop, which is cut at its hits. So the
 recordings, the pitch, the times of the hits and the change halfway stay, and
 nothing is rendered or analysed twice. In the calm version, whole weak hits
-are left out, and what rang before them fades on. In the intense one, a hit of the loop itself is also played at
-free places that are the same in every bar.
+are left out, and what rang before them fades on. In the intense one, a hit of
+the loop itself is also played at free places that are the same in every bar.
 
 **Joins.** At every bar line, each version goes over into the normal sound for
 a few milliseconds. All three are therefore equal there, and a person can
@@ -20,6 +20,9 @@ plain numbers, and :func:`make` repeats a version from them.
 
 from __future__ import annotations
 
+from functools import lru_cache
+
+import librosa
 import numpy as np
 from scipy import fft
 
@@ -51,8 +54,12 @@ TRIES = {
 LEVEL = {"calm": -2.0, "intense": 1.5}
 """How much louder a version is than the normal sound, in decibels."""
 
-WEAK = 2.0
+WEAK = 4.0
 """Only hits that are at least so many decibels below the loudest one are left out."""
+
+MAIN = 0.35
+"""If more than this share of the hits at a place of the bar are louder than that, the place belongs
+to the main rhythm, and all its hits stay."""
 
 OFF_BEAT = (0.0, 3.0, 1.5, 3.0)
 """Decibels by which a hit counts as weaker, for each sixteenth note of a beat."""
@@ -63,6 +70,9 @@ FEWER = 0.85
 FALL = 6.0
 """Decibels by which the sound fades in each sixteenth note after a place where a hit was left out."""
 
+EARLY = 0.01
+"""Seconds before the time of a hit at which leaving it out begins, because some hits start slowly."""
+
 LONGEST = 8
 """The longest time without a hit that leaving out may make, in sixteenth notes."""
 
@@ -72,10 +82,19 @@ PLACES = ((2, 6, 10, 14), (3, 7, 11, 15), (1, 5, 9, 13), (3.5, 7.5, 11.5, 15.5))
 BELOW = 6.0
 """Added hits are so many decibels below the strong hits, which stay the accents."""
 
+CLEAR = 3.0
+"""An added hit is heard if it is so many decibels above the sound at its place, in its three clearest bands."""
+
+COVERED = 0.25
+"""A row of places is used if at most this share of its added hits is covered by the sound."""
+
+PIECES = 4
+"""So many different hits of the loop are tried as the added one."""
+
 SMALLEST = 1.5
 """A smaller difference from the normal sound (:func:`ession.kit.halfway.difference`) is not enough."""
 
-JOIN = 0.005
+JOIN = 0.002
 """Seconds in which a version goes over into the normal sound before a bar line, and back after it."""
 
 
@@ -105,10 +124,11 @@ def _spans(loop: Loop) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> np.ndarray:
     """The loop without about ``share`` of its hits.
 
-    The weakest places of the bar go first, in all bars, so that the rhythm
-    still repeats. Loud hits and the first beat stay, no bar becomes empty,
-    and no long pause arises. Of a structural recording (``strict``)
-    only the loudness decides. With ``halves``, a hit and its repetition in the
+    The weakest places of the bar go first, in all bars that have them, so that
+    the rhythm still repeats. Loud hits, the places of the main rhythm (:data:`MAIN`)
+    and the first beat stay, no bar becomes empty, and no long pause arises. Only
+    if too few hits can go in this way, a weak place is also left out in some of
+    its bars. Of a structural recording (``strict``) only the loudness decides. With ``halves``, a hit and its repetition in the
     other half go or stay together, so that the change halfway stays the same.
     """
     starts, ends, level = _spans(loop)
@@ -121,23 +141,35 @@ def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> 
     def pause(which: np.ndarray) -> int:
         return int(np.diff(np.append(starts[which], starts[which][0] + len(loop.data))).max())
 
+    def twins(hits: np.ndarray) -> np.ndarray:
+        """The hits, with their repetitions in the other half."""
+        if not halves:
+            return hits
+        apart = np.abs(np.abs(starts[:, None] - starts[hits]) - len(loop.data) / 2)
+        return np.union1d(hits, np.flatnonzero((apart < loop.step / 4).any(axis=1)))
+
+    def leave_out(hits: np.ndarray) -> None:
+        left = kept.copy()
+        left[hits] = False
+        if len(set(in_bar[left])) == len(set(in_bar)) and pause(left) <= limit:
+            kept[:] = left
+
     limit = max(LONGEST * loop.step + loop.edge, pause(kept))
-    for p in sorted(set(place) - {0}, key=lambda p: score[place == p].mean()):
-        if np.sum(~kept) >= share * count:
-            break
-        for i in np.flatnonzero(place == p):
-            both = [i]
-            if halves:
-                apart = np.abs(np.abs(starts - starts[i]) - len(loop.data) / 2)
-                both += np.flatnonzero(apart < loop.step / 4).tolist()
-            # A sound that goes on over a bar line would be cut off at a join.
-            over = ends[both] // bar * bar
-            goes_over = (starts[both] < over) & (over < ends[both] - loop.step / 4)
-            if not kept[i] or level[both].max() > level.max() - WEAK or goes_over.any():
+    loud = level > level.max() - WEAK
+    # A sound that goes on over a bar line would be cut off at a join.
+    over = ends // bar * bar
+    fixed = loud | ((starts < over) & (over < ends - loop.step / 4))
+    places = sorted(set(place) - {0}, key=lambda p: score[place == p].mean())
+    for whole in (True, False):
+        for p in places:
+            if np.sum(~kept) >= share * count or (not whole and np.mean(kept) <= FEWER):
+                break
+            here = twins(np.flatnonzero(kept & (place == p)))
+            if loud[place == p].mean() > MAIN:
                 continue
-            kept[both] = False
-            if any(np.sum(kept & (in_bar == in_bar[k])) < 1 for k in both) or pause(kept) > limit:
-                kept[both] = True
+            for hits in [here] if whole else [twins(np.array([i])) for i in here]:
+                if len(hits) and not fixed[hits].any():
+                    leave_out(hits)
     if np.mean(kept) > FEWER:
         raise Unfit("it has too few weak hits that can be left out")
     out, i = loop.data.copy(), 0
@@ -148,7 +180,7 @@ def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> 
         first = i
         while i < count and not kept[i]:
             i += 1
-        at = max(0, starts[first] - loop.edge)
+        at = max(0, starts[first] - round(EARLY * loop.rate))
         loop.put(out, at, _faded(loop, at, ends[i - 1] - loop.edge))
     return out
 
@@ -168,11 +200,32 @@ def _faded(loop: Loop, start: int, end: int) -> np.ndarray:
     return loop.data[start:end] * np.sqrt(np.minimum(1, wanted / (now + 1e-20)))[:, None]
 
 
+@lru_cache
+def _bands(rate: int, size: int) -> np.ndarray:
+    return librosa.filters.mel(sr=rate, n_fft=size, n_mels=24, fmin=30, norm=None)
+
+
+def _covered(piece: np.ndarray, loop: Loop, places: list[int]) -> float:
+    """The share of the ``places`` at which the sound of the loop covers the ``piece``."""
+    size = round(0.06 * loop.rate)
+
+    def bands(x: np.ndarray) -> np.ndarray:
+        x = np.pad(x[:size].mean(axis=1), (0, max(0, size - len(x))))
+        return _bands(loop.rate, size) @ np.abs(np.fft.rfft(x * np.hanning(size))) ** 2
+
+    new = bands(piece)
+    used = new > new.max() * 10**-2.5
+    above = [np.sort(10 * np.log10((new[used] + 1e-12) / (bands(loop.data[at:at + size])[used] + 1e-12)))[-3:].mean()
+             for at in places]
+    return float(np.mean(np.array(above) < CLEAR))
+
+
 def _added(loop: Loop, rows: int, low: bool, halves: bool) -> np.ndarray:
     """The loop with one of its own hits at free places.
 
     The places are the same in every bar. One that already has a hit is left
-    as it is, and so is one that the change halfway made silent.
+    as it is, and so is one that the change halfway made silent. A row of places
+    is used only with a hit that the sound does not cover at most of them.
     """
     starts, ends, level = _spans(loop)
     bars, step = loop.steps // 16, loop.step
@@ -190,38 +243,48 @@ def _added(loop: Loop, rows: int, low: bool, halves: bool) -> np.ndarray:
         return halves and here < 0.1 * there
 
     free = [row for row in PLACES
-            if np.mean([taken((16 * b + p) * step) for b in range(bars) for p in row]) <= 0.35][:rows]
+            if np.mean([taken((16 * b + p) * step) for b in range(bars) for p in row]) <= 0.35]
     if not free:
         raise Unfit("it has no free places for more hits")
-    size = step if all(p % 1 == 0 for row in free for p in row) else step // 2
-
     strong = float(np.quantile(level, 0.8))
-    choice = [i for i in range(len(starts)) if ends[i] - starts[i] >= 0.8 * size and level[i] > strong - 15
-              and starts[i] >= loop.edge]
-    if not choice:
-        raise Unfit("none of its hits is long enough to be added")
     # A bright hit is heard between the others without covering them. A bass repeats a strong note.
     change = np.concatenate([[0.0], np.cumsum(np.mean(np.diff(loop.data, axis=0, prepend=0) ** 2, axis=1))])
 
     def bright(i: int) -> float:
-        a, b = starts[i], min(starts[i] + size, len(loop.data))
+        a, b = starts[i], min(starts[i] + step, len(loop.data))
         return (change[b] - change[a]) / (loop.power[b] - loop.power[a] + 1e-20)
 
-    chosen = max(choice, key=(lambda i: level[i]) if low else bright)
-    first = starts[chosen] - loop.edge
-    piece = loop.part(first, min(size, ends[chosen] - starts[chosen])).copy()
-    piece[: loop.edge] *= np.linspace(0, 1, loop.edge)[:, None]
-    tail = len(piece) // 2
-    piece[-tail:] *= np.cos(np.linspace(0, np.pi / 2, tail))[:, None] ** 2
-    piece *= 10 ** ((strong - BELOW - level[chosen]) / 20)
-    out, added = loop.data.copy(), False
-    for at in (round((16 * b + p) * step) for b in range(bars) for row in free for p in row):
-        if not taken(at) and not silenced(at):
-            part = piece[: len(out) - at + loop.edge]
-            out[at - loop.edge : at - loop.edge + len(part)] += part
-            added = True
-    if not added:
-        raise Unfit("it has no free places for more hits")
+    def cut(i: int, size: int) -> np.ndarray:
+        piece = loop.part(starts[i] - loop.edge, min(size, ends[i] - starts[i])).copy()
+        piece[: loop.edge] *= np.linspace(0, 1, loop.edge)[:, None]
+        tail = len(piece) // 2
+        piece[-tail:] *= np.cos(np.linspace(0, np.pi / 2, tail))[:, None] ** 2
+        return piece * 10 ** ((strong - BELOW - level[i]) / 20)
+
+    out, used, long_enough = loop.data.copy(), 0, False
+    for row in free:
+        size = step if all(p % 1 == 0 for p in row) else step // 2
+        choice = [i for i in range(len(starts)) if ends[i] - starts[i] >= 0.8 * size and level[i] > strong - 15
+                  and starts[i] >= loop.edge]
+        long_enough |= bool(choice)
+        at = [round((16 * b + p) * step) for b in range(bars) for p in row]
+        at = [a - loop.edge for a in at if not taken(a) and not silenced(a)]
+        if not at:
+            continue
+        for i in sorted(choice, key=(lambda i: level[i]) if low else bright, reverse=True)[:PIECES]:
+            piece = cut(i, size)
+            if _covered(piece, loop, at) <= COVERED:
+                for a in at:
+                    part = piece[: len(out) - a]
+                    out[a : a + len(part)] += part
+                used += 1
+                break
+        if used == rows:
+            break
+    if not long_enough:
+        raise Unfit("none of its hits is long enough to be added")
+    if not used:
+        raise Unfit("its own sound would cover the added hits")
     return out
 
 
