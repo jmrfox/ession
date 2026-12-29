@@ -29,11 +29,12 @@ from ession import compiled
 from ession.audacity import EXTENSION, Track, write_project
 from ession.audio import Audio
 from ession.decoding import readable, shape
-from ession.kit import halfway, listen
+from ession.kit import halfway, listen, versions
 from ession.kit.bench import Bench, material_file
 from ession.kit.choose import BASS_LOW, Measured, audible, choose, is_bass, measure, slow_copy
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
+from ession.looplab.render import step_samples
 
 MOST_SOUNDS = 120
 USUAL_MOST = 60
@@ -76,6 +77,9 @@ class KitSettings:
     others. A part of the file name is enough."""
     workers: int = 0
     """Processes that work at once. 0 is automatic."""
+    versions: int | None = None
+    """How many sounds also get a calm and an intense version (:mod:`ession.kit.versions`).
+    None is automatic: one in five, and at most 8. They come on top of ``sounds``."""
 
     def validate(self) -> None:
         if self.tempo is not None and not 40 <= self.tempo <= 300:
@@ -92,6 +96,8 @@ class KitSettings:
             raise ValueError(f"Choose at least one kind of sound from {tuple(GROUPS)}")
         if wrong := set(self.kinds.values()) - set(KINDS):
             raise ValueError(f"{sorted(wrong)} is not a kind of recording. Use one of {tuple(KINDS)}")
+        if self.versions is not None and not 0 <= self.versions <= MOST_SOUNDS:
+            raise ValueError(f"The number of sounds with versions must be from 0 to {MOST_SOUNDS}")
         if self.workers < 0:
             raise ValueError("The number of processes must be 0 (automatic) or more")
 
@@ -101,6 +107,10 @@ class KitSettings:
         The automatic number does not contain the instruments (:meth:`shares`).
         """
         return self.sounds or min(USUAL_MOST, max(40, round(16 + 1.8 * files)))
+
+    def versioned(self, sounds: int) -> int:
+        """How many of the sounds get a calm and an intense version."""
+        return min(8, round(sounds / 5)) if self.versions is None else self.versions
 
     def shares(self, files: int, groups: tuple[str, ...]) -> dict[str, int]:
         """How many sounds each of the groups gets.
@@ -152,6 +162,28 @@ class _Made:
     """For each track, what changes in its second half, and by how many decibels."""
     not_low: list[str] = field(default_factory=list)
     """Tracks that were planned as low sounds and are not low."""
+    versions: dict[str, _Version] = field(default_factory=dict)
+    """The calm and the intense version, if the sound has them."""
+
+
+@dataclass
+class _Version:
+    file: str
+    measured: dict[str, float]
+
+
+@dataclass
+class _VersionJob:
+    number: int
+    recipe: Recipe
+    file: str
+    """The finished normal sound."""
+    bar: int
+    strict: bool
+    features: np.ndarray | None = None
+    others: list[np.ndarray] = field(default_factory=list)
+    values: dict | None = None
+    """Known settings of both versions. They are then only made, and not checked."""
 
 
 _benches: dict[tuple, tuple[Bench, dict]] = {}
@@ -209,18 +241,44 @@ def _attempt(job: _MakeJob) -> _Made:
         files = {}
         if not found.problem:
             for i, (name, data) in enumerate(tracks.items()):
-                data = (data * found.gains[name]).astype(np.float32)
-                if np.array_equal(data[:, 0], data[:, 1]):
-                    data = data[:, :1]  # one channel takes half the space
-                path = Path(job.folder) / f"sound{job.number}_{i}.wav"
-                sf.write(path, data, job.rate, subtype="FLOAT")
-                files[name] = str(path)
+                data = data * found.gains[name]
+                files[name] = _save(data, Path(job.folder) / f"sound{job.number}_{i}.wav", job.rate)
         # The kit itself calls the second track of these pairs low. Other names come from the files.
         second = list(tracks)[1:] if recipe.maker in ("pair-low", "pair-opened") else []
         not_low = [n for n in second if found.lows.get(n, 1) < BASS_LOW]
         return _Made(found, files, found.problem, halfway=changes, not_low=not_low)
     except Exception as err:
         return _Made(None, {}, f"it could not be made ({err or type(err).__name__})")
+
+
+def _save(data: np.ndarray, path: Path, rate: int) -> str:
+    data = data.astype(np.float32)
+    if data.shape[1] == 2 and np.array_equal(data[:, 0], data[:, 1]):
+        data = data[:, :1]  # one channel takes half the space
+    sf.write(path, data, rate, subtype="FLOAT")
+    return str(path)
+
+
+def _make_versions(job: _VersionJob) -> dict[str, tuple[_Version, dict]] | str:
+    """Both versions of a finished sound with their settings, or a sentence if they do not fit."""
+    try:
+        normal, rate = sf.read(job.file, always_2d=True)
+        low = is_bass(job.recipe)
+        if job.values is None:
+            made = versions.find(normal, job.recipe, rate, job.bar, job.strict, low, job.features, job.others)
+        else:
+            made = {}
+            for name in versions.NAMES:
+                own = {k.removeprefix(f"{name}."): float(v) for k, v in job.values.items() if k.startswith(f"{name}.")}
+                data = versions.make(name, normal, rate, job.bar, own, job.strict, low, "halfway" in job.recipe.values)
+                made[name] = data, own, versions.describe(versions.Loop(data, rate, job.bar))
+        folder = Path(job.file).parent
+        return {name: (_Version(_save(data, folder / f"sound{job.number}_{name}.wav", rate), measured), values)
+                for name, (data, values, measured) in made.items()}
+    except versions.Unfit as err:
+        return str(err)
+    except Exception as err:  # the normal sound is finished and stays
+        return f"they could not be made ({err or type(err).__name__})"
 
 
 @contextmanager
@@ -348,6 +406,35 @@ def _make_all(crew: Crew, recipes: list[Recipe], first: int, folder: Path, tempo
     return [out[i] for i in range(len(recipes))]
 
 
+def _add_versions(crew: Crew, recipes: list[Recipe], made: list[_Made], kept: list[int], count: int,
+                  structure: list[str], bar: int, progress: Progress, start: float, end: float) -> list[dict]:
+    """Give up to ``count`` of the kept sounds a calm and an intense version.
+
+    If none fits a sound, the next one gets its chance. Returns the sounds that were left out, with the reason.
+    """
+    waiting = versions.order([(i, recipes[i], made[i].measured.pulse) for i in kept], structure)
+    failed, done = [], 0
+    while waiting and done < count:
+        size = max(3 * (count - done) // 2, crew.workers)  # some will not fit, and no process should wait
+        turn, waiting = waiting[:size], waiting[size:]
+        jobs = [_VersionJob(i, recipes[i], next(iter(made[i].files.values())), bar, versions.ordered(recipes[i], structure),
+                            made[i].measured.features, [made[k].measured.features for k in kept if k != i]) for i in turn]
+        found = dict(crew.run(_make_versions, jobs, str))
+        for place, i in enumerate(turn):  # in this order, so that chance does not decide
+            if isinstance(found[place], str):
+                failed.append({"title": recipes[i].title, "reason": found[place]})
+            elif done < count:
+                _keep_versions(recipes[i], made[i], found[place])
+                done += 1
+        progress(start + (end - start) * done / count, f"Made calm and intense versions of {done} sounds")
+    return failed
+
+
+def _keep_versions(recipe: Recipe, made: _Made, found: dict[str, tuple[_Version, dict]]) -> None:
+    made.versions = {name: version for name, (version, _) in found.items()}
+    recipe.values["versions"] = {f"{name}.{k}": v for name, (_, values) in found.items() for k, v in values.items()}
+
+
 def listen_to(places: Iterable[str | Path], settings: KitSettings | None = None,
               progress: Progress = _quiet) -> tuple[list[Heard], dict[str, str]]:
     """Only describe the recordings, for example to correct their kinds."""
@@ -423,11 +510,13 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
                 recipes, made = recipes + own, made + done
                 kept += [first + i for i in good]
                 dropped |= {first + i: why for i, why in bad.items()}
-        if not kept:
-            reasons = Counter(dropped.values()).most_common(3)
-            raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
+            if not kept:
+                reasons = Counter(dropped.values()).most_common(3)
+                raise ValueError("No usable sound could be made. " + "; ".join(f"{n} times: {why}" for why, n in reasons))
+            left_out = _add_versions(crew, recipes, made, kept, s.versioned(len(kept)), planner.structure,
+                                     16 * step_samples(tempo, rate), progress, 0.93, 0.97)
         remarks += _empty(wanted, [recipes[i].group for i in kept])
-        progress(0.94, f"Writing {len(kept)} sounds into the project")
+        progress(0.97, f"Writing {len(kept)} sounds into the project")
         summary = {
             "kind": "song kit", "seed": s.seed, "tempo": tempo, "tempo_origin": origin, "rate": rate,
             "settings": {**asdict(s), "groups": list(s.groups), "structure": list(s.structure)},
@@ -436,6 +525,7 @@ def make_kit(places: Iterable[str | Path], out: str | Path, settings: KitSetting
             "structure": planner.structure, "remarks": remarks, "skipped": skipped,
             "dropped": [{"reason": why, "seconds": made[i].seconds, **recipes[i].as_dict()} for i, why in sorted(dropped.items())],
         }
+        summary["without_versions"] = left_out
         kit = _write([(recipes[i], made[i]) for i in kept], summary, Path(out), f"{name}_seed{s.seed}", s, heard)
     kit.summary["seconds"] = round(time.time() - began, 1)
     kit.listing.write_text(json.dumps(kit.summary, indent=1), encoding="utf-8")
@@ -493,7 +583,7 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
 
     Every track starts at time 0 and is muted, because all of them at once
     would be far too loud. The order and the numbers in the names show what
-    belongs together.
+    belongs together. A calm version stands before its sound and an intense one after it.
     """
     out.mkdir(parents=True, exist_ok=True)
     stem = _free(out, stem)
@@ -509,15 +599,9 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
     for position, (recipe, made) in enumerate(chosen, 1):
         group = recipe.group
         numbers[group] += 1
-        own = []
-        for text in made.not_low:
-            before, found, after = recipe.title.rpartition(f" {text}")
-            if found:
-                recipe.title = f"{before} {text.removeprefix('low ')}{after}"
-        for i, (part, file) in enumerate(made.files.items()):
-            letter = "abcdefgh"[i] if len(made.files) > 1 else ""
-            part = part.removeprefix("low ") if part in made.not_low else part
-            title = f"{GROUPS[group][0]} {numbers[group]:02d}{letter} {part or recipe.title}"[:48]
+        own, about = [], {}
+
+        def add(title: str, file: str) -> None:
             tracks.append(Track(title, file, muted=True))
             own.append(title)
             if s.stems:
@@ -526,9 +610,27 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
                 audio.metadata = {"title": title, "comment": "Made from: " + "; ".join(
                     dict.fromkeys(credit[n] for n in recipe.sources))}
                 audio.write(stems / f"{title.replace('/', '-')}.wav")
+
+        def add_version(name: str) -> None:
+            if version := made.versions.get(name):
+                title = f"{GROUPS[group][0]} {numbers[group]:02d} {name} {recipe.title}"[:48]
+                about[name] = {"track": title, **version.measured}
+                add(title, version.file)
+
+        for text in made.not_low:
+            before, found, after = recipe.title.rpartition(f" {text}")
+            if found:
+                recipe.title = f"{before} {text.removeprefix('low ')}{after}"
+        add_version("calm")
+        for i, (part, file) in enumerate(made.files.items()):
+            letter = "abcdefgh"[i] if len(made.files) > 1 else ""
+            part = part.removeprefix("low ") if part in made.not_low else part
+            add(f"{GROUPS[group][0]} {numbers[group]:02d}{letter} {part or recipe.title}"[:48], file)
+        add_version("intense")
         m = made.measured
         sounds.append({"number": position, "tracks": own, "seconds": made.seconds, "pulse": m.pulse, "low_share": m.low,
-                       "filled": m.full, "halfway": list(made.halfway.values()), "peaks": list(m.peaks.values()), **recipe.as_dict()})
+                       "filled": m.full, "halfway": list(made.halfway.values()), "peaks": list(m.peaks.values()),
+                       **({"versions": about} if about else {}), **recipe.as_dict()})
     used = [n for n in credit if any(n in recipe.sources for recipe, _ in chosen)]
     tags = {"title": f"{stem} ({exact:.4f} BPM)", "comment": "Made from: " + "; ".join(credit[n] for n in used)}
     project = write_project(out / f"{stem}{EXTENSION}", tracks, exact, rate, tags)
@@ -541,12 +643,13 @@ def _write(chosen: list[tuple[Recipe, _Made]], summary: dict, out: Path, stem: s
 
 def make_again(listing: str | Path, numbers: list[int], out: str | Path | None = None, variations: int = 1,
                changes: dict[int | str, object] | None = None, stems: bool = False, workers: int = 0,
-               progress: Progress = _quiet) -> Kit:
+               progress: Progress = _quiet, with_versions: bool = True) -> Kit:
     """Make sounds of an earlier kit again, into a new project.
 
     One variation repeats each sound exactly. More variations add versions
     with the same settings and other random numbers. ``changes`` sets values
-    in the recipes, with names such as ``own.order.change``.
+    in the recipes, with names such as ``own.order.change``. A sound that has
+    a calm and an intense version gets them again, unless ``with_versions`` is False.
     """
     listing = Path(listing)
     try:
@@ -581,6 +684,17 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
                 name, why = next(iter(skipped.items()))
                 raise ValueError(f"The recording {name} is needed again but cannot be used: {why}")
             made = _make_all(crew, recipes, 0, work, old["tempo"], old["rate"], progress, 0.3, 0.9, test=False)
+            structure = [n for n in used if recordings[n]["structure"]]
+            again = [i for i, r in enumerate(recipes) if with_versions and r.values.get("versions") and made[i].files]
+            jobs = [_VersionJob(i, recipes[i], next(iter(made[i].files.values())), 16 * step_samples(old["tempo"], old["rate"]),
+                                versions.ordered(recipes[i], structure), values=recipes[i].values["versions"]) for i in again]
+            left_out = []
+            for place, found in sorted(crew.run(_make_versions, jobs, str)):
+                recipe = recipes[again[place]]
+                if isinstance(found, str):
+                    left_out.append({"title": recipe.title, "reason": found})
+                else:
+                    _keep_versions(recipe, made[again[place]], found)
         good = [(r, m) for r, m in zip(recipes, made) if m.files]
         if not good:
             raise ValueError(f"No sound could be made again: {made[0].problem}")
@@ -588,6 +702,7 @@ def make_again(listing: str | Path, numbers: list[int], out: str | Path | None =
             **{k: old[k] for k in ("kind", "seed", "tempo", "tempo_origin", "rate")}, "made_from": listing.name,
             "recordings": [recordings[n] for n in used], "skipped": {},
             "dropped": [{"reason": m.problem, **r.as_dict()} for r, m in zip(recipes, made) if not m.files],
+            "without_versions": left_out,
         }
         kit = _write(good, summary, Path(out or listing.parent), f"{listing.stem}_again", settings, heard)
     progress(1.0, "Finished")

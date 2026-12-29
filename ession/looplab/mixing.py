@@ -326,23 +326,34 @@ def set_harshness(x: np.ndarray, rate: int, amount: float) -> np.ndarray:
         return x
     if x.ndim == 2 and x.shape[1] == 2 and np.array_equal(x[:, 0], x[:, 1]):  # one channel is enough
         return np.repeat(set_harshness(x[:, :1], rate, amount), 2, axis=1)
-    n = len(x)
-    hz = np.maximum(fft.rfftfreq(n, 1 / rate), 1e-3)
-    spectrum = fft.rfft(x, axis=0)
     if amount < 0:
+        n = len(x)
+        hz = np.maximum(fft.rfftfreq(n, 1 / rate), 1e-3)
+        spectrum = fft.rfft(x, axis=0)
         part = 1 / np.sqrt((1 + (2000 / hz) ** 4) * (1 + (hz / 9000) ** 4))
         band = fft.irfft(spectrum * part[:, None], n, axis=0)
         level = envelope(band, rate, 0.02)
         loud = np.clip(1 + 20 * np.log10(level / max(level.max(), 1e-12) + 1e-9) / 18, 0, 1)
         gain = 10 ** (amount * (4 + 8 * loud) / 20)
         return _equally_loud(x - band * (1 - gain)[:, None], x, rate)
+    return _equally_loud(harsher(x, rate, amount, max(2, int(np.ceil(352800 / rate)))), x, rate)
+
+
+def harsher(x: np.ndarray, rate: int, amount: float, times: int = 4) -> np.ndarray:
+    """The harsher half of :func:`set_harshness`, without setting the loudness afterwards.
+
+    The peaks are flattened at ``times`` the sample rate. A lower number is quicker and
+    lets a few more wrong tones through.
+    """
+    n = len(x)
+    hz = np.maximum(fft.rfftfreq(n, 1 / rate), 1e-3)
+    spectrum = fft.rfft(x, axis=0)
     raised = 10 ** (12 * amount * np.exp(-0.5 * (np.log2(hz / 3000) / 1.1) ** 2) / 20)
     high = 1 / (1 + (200 / hz) ** 4)
     # Strong bass would use up the curve and push the higher sound away.
     given = spectrum * (raised * (0.2 + 0.8 * high))[:, None]
     # New overtones above the highest possible frequency would come back as
     # wrong tones, so the peaks are flattened at a higher sample rate.
-    times = max(2, int(np.ceil(352800 / rate)))
     # These transforms are large. 32 bits are enough for them, and take half the time.
     pushed = fft.irfft(given.astype(np.complex64), n * times, axis=0).astype(np.float64) * times
     drive = 10 ** (24 * amount / 20) / np.abs(pushed).max()
@@ -354,7 +365,7 @@ def set_harshness(x: np.ndarray, rate: int, amount: float) -> np.ndarray:
     clean, bent = spectrum * (raised * high)[:, None], bent * high[:, None]
     bent *= np.sqrt(np.sum(np.abs(clean) ** 2) / max(np.sum(np.abs(bent) ** 2), 1e-30))
     mixed = spectrum * (1 - high)[:, None] + (clean + bent) / 2
-    return _equally_loud(fft.irfft(mixed, n, axis=0), x, rate)
+    return fft.irfft(mixed, n, axis=0)
 
 
 def _flattened(x: np.ndarray) -> np.ndarray:

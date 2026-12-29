@@ -40,6 +40,7 @@ uv run scripts/song_kit.py my_sounds --seed 2
 | `--wild 0.8` | From 0 (close to the recordings) to 1 (strongly changed). |
 | `--structure breakbeat` | Marks a file whose rhythm is kept (see below). A part of the file name is enough. Repeat the option for more files. |
 | `--groups drums,bass` | Only some groups of sounds (see below). |
+| `--versions 4` | How many sounds also get a calm and an intense version (see below). Automatic is one in five sounds, and at most 8. `0` makes none. |
 | `--stems` | Also writes every track as a WAV file. |
 | `--listen` | Only describes the files. |
 | `--kind "file.wav=tonal"` | Corrects the kind of a file: `loop`, `hit`, `tonal`, `texture` or `changing`. |
@@ -56,6 +57,21 @@ A loop of 8 bars holds 4 bars and their repetition with one small change, so tha
 - **gap:** silence of up to one beat before the loop starts again.
 
 The change is measured: the usual difference between the two halves must lie between 1 and 4 decibels, compared in 24 frequency bands for every sixteenth note. Different loops of one kit usually differ by about 10. If a change is too weak or too strong, ession tries another strength and then another change. A sound for which nothing fits is dropped. **Limitation:** these limits are numbers and not the judgement of an ear, so a change can seem too weak or too strong to you.
+
+## Calm and intense versions
+
+A song needs quiet and full parts. About eight rhythmic sounds of a kit therefore get two more tracks: a **calm** version with fewer hits and a softer tone, and an **intense** version with more hits and a harsher tone. The three tracks stand next to each other and have the same number, for example *Drums 03 calm …*, *Drums 03 …* and *Drums 03 intense …*. They have the same length and rhythm. You can cut at any bar line and go on with any of the three without a click.
+
+- **They come on top.** The versions do not count in `--sounds` or in the limit of 60. All other tracks are exactly the same with and without them.
+- **Which sounds.** Loops with a clear rhythm from the groups *Drums*, *Perc*, *Bass*, *Imprint* and *Instrument*, spread over the groups and the recordings. Pairs are left out, because their two tracks belong together.
+- **Calm.** Whole weak hits are left out, at the same places of every bar where possible. The first beat and the loud hits stay, and no bar becomes empty. What rang before such a hit fades on until the next one. The high part of the sound becomes weaker, and the track is about 2 decibels quieter. **Limitation:** other sounds that start together with a hit disappear with it, because the finished sound is one recording.
+- **Intense.** One hit of the sound itself also plays at free places between the others, at the same places in every bar. The sound becomes harsher and about 1.5 decibels louder. The added hits are 6 decibels weaker than the strong ones, so the accents stay.
+- **Structural recordings.** If hits of such a recording are heard, the remaining ones keep their order and their times. The intense version then adds no hits and only changes the tone. If another recording plays, hits can be added.
+- **The change halfway** stays, because the versions are made from the finished sound.
+
+Each version is measured. It must differ from the normal sound by at least 1.5 decibels, in the right direction. By its tone and its pattern of loudness, it must be nearer to the normal sound than to every other sound of the kit. It must also pass the tests for all sounds. If no setting fits, the sound gets no versions and the next one is tried, so there can be fewer than you asked for. The list names the measurements under `versions`, the settings under `values`, and the sounds that were tried without success under `without_versions`. **Limitation:** these are numbers, and cannot tell whether a version sounds good to you.
+
+`--again` makes the versions of a sound again together with it. You can change their settings, for example with `--set versions.calm.softness=0.8`. The names are `versions.calm.leave_out`, `versions.calm.softness`, `versions.intense.add` (rows of places that get hits) and `versions.intense.harshness`. ession does not test the result of your own settings. Use `--versions 0` to make only the normal sound again.
 
 ## Keeping the rhythm of some recordings
 

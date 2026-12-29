@@ -55,6 +55,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     add("--structure", action="append", default=[], metavar="FILE",
         help="A file whose hits keep their order and times, and which leads most of the others. "
              "A part of its name is enough (can be repeated)")
+    add("--versions", type=int, metavar="N",
+        help="How many sounds also get a calm and an intense version, on extra tracks (default: about 8). "
+             "0 makes none, also with --again")
     add("--listen", action="store_true", help="Only describe the files and stop")
     add("--workers", type=int, default=0, help="Processes that work at once (default: half of the cores, at most 4)")
     add("--again", type=Path, metavar="LIST", help="Make sounds from the list of an earlier project again")
@@ -110,6 +113,10 @@ def report(summary: dict) -> list[str]:
     unused = [r["name"] for r in summary["recordings"] if r.get("used") == 0]
     if unused:
         lines.append(f"No sound uses {', '.join(unused)}: there were too few places, or its sounds did not pass the tests.")
+    if "made_from" in summary:
+        lines += [f"{x['title']} has no calm and intense version: {x['reason']}." for x in summary["without_versions"]]
+    if count := sum("versions" in s for s in summary["sounds"]):
+        lines.append(f"{count} of the sounds also have a calm and an intense version, on the tracks beside them.")
     lines.append(
         f"{len(summary['sounds'])} sounds on {summary['tracks']} tracks, {summary['tempo_exact']:.4f} BPM "
         f"({summary['tempo_origin']}), {summary['megabytes']:.0f} megabytes."
@@ -133,7 +140,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.again:
             kit = make_again(args.again, _numbers(args.sounds), args.out, args.variations, _pairs(args.set, "--set"),
-                             args.stems, args.workers, progress)
+                             args.stems, args.workers, progress, args.versions != 0)
         else:
             count = _numbers(args.sounds) or [0]
             if len(count) > 1:
@@ -142,7 +149,7 @@ def main(argv: list[str] | None = None) -> int:
                 tempo=args.tempo, sounds=count[0], bars=args.bars, wild=args.wild, seed=args.seed,
                 groups=tuple(g.strip() for g in args.groups.split(",") if g.strip()) or tuple(GROUPS),
                 stems=args.stems, kinds=_pairs(args.kind, "--kind"),
-                structure=tuple(args.structure), workers=args.workers)
+                structure=tuple(args.structure), workers=args.workers, versions=args.versions)
             if args.listen:
                 for line in describe(*listen_to(args.places, settings, progress)):
                     log.info("%s", line)
