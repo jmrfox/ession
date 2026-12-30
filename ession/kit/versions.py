@@ -59,7 +59,7 @@ WEAK = 4.0
 
 MAIN = 0.35
 """If more than this share of the hits at a place of the bar are louder than that, the place belongs
-to the main rhythm, and all its hits stay."""
+to the main rhythm. Its hits then stay, or go in all bars if no structural recording is heard."""
 
 OFF_BEAT = (0.0, 3.0, 1.5, 3.0)
 """Decibels by which a hit counts as weaker, for each sixteenth note of a beat."""
@@ -125,10 +125,12 @@ def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> 
     """The loop without about ``share`` of its hits.
 
     The weakest places of the bar go first, in all bars that have them, so that
-    the rhythm still repeats. Loud hits, the places of the main rhythm (:data:`MAIN`)
-    and the first beat stay, no bar becomes empty, and no long pause arises. Only
-    if too few hits can go in this way, a weak place is also left out in some of
-    its bars. Of a structural recording (``strict``) only the loudness decides.
+    the rhythm still repeats. This may include loud hits, because a place that is
+    missing in every bar is no gap, but the first beat and the strongest other
+    place stay. No bar becomes empty, and no long pause arises. Only if too few hits
+    can go in this way, weak hits are also left out in some bars. Loud hits and the
+    places of the main rhythm (:data:`MAIN`) then stay. Of a structural recording
+    (``strict``) they always stay, and only the loudness decides about the others.
     With ``halves``, a hit and its repetition in the other half go or stay together,
     so that the change halfway stays the same.
     """
@@ -159,15 +161,20 @@ def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> 
     loud = level > level.max() - WEAK
     # A sound that goes on over a bar line would be cut off at a join.
     over = ends // bar * bar
-    fixed = loud | ((starts < over) & (over < ends - loop.step / 4))
+    crossing = (starts < over) & (over < ends - loop.step / 4)
     places = sorted(set(place) - {0}, key=lambda p: score[place == p].mean())
+    if places and not strict:
+        places.remove(max(places, key=lambda p: np.sum(10 ** (level[place == p] / 10))))
     for whole in (True, False):
         for p in places:
             if np.sum(~kept) >= share * count or (not whole and np.mean(kept) <= FEWER):
                 break
             here = twins(np.flatnonzero(kept & (place == p)))
-            if loud[place == p].mean() > MAIN:
+            everywhere = whole and not strict
+            if loud[place == p].mean() > MAIN and not everywhere:
                 continue
+            # A repetition can belong to the next place, which would then lose a loud hit in this bar only.
+            fixed = crossing | (loud & (place != p) if everywhere else loud)
             for hits in [here] if whole else [twins(np.array([i])) for i in here]:
                 if len(hits) and not fixed[hits].any():
                     leave_out(hits)

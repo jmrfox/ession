@@ -129,3 +129,15 @@ def test_a_place_with_a_strong_hit_in_any_bar_stays_in_all_bars():
     plays = (calm > 1e-3 * calm.max()).reshape(4, 16)
     assert plays[:, 12].all() and np.all(plays == plays[0])
     assert plays.sum() < np.sum(energies(normal) > 1e-3 * energies(normal).max())
+
+
+def test_loud_hits_go_in_all_bars_or_stay_and_always_stay_in_a_structural_recording():
+    normal = 0.4 * np.tile(beat(), (2, 1))  # four bars
+    for step in range(2, 64, 4):
+        normal[step * STEP : step * STEP + 4000] *= 2.6  # as loud as the main beats
+    values = {"leave_out": 0.35, "softness": 0.3}
+    calm = energies(versions.make("calm", normal, RATE, BAR, values, halves=True))
+    plays = (calm > 1e-3 * calm.max()).reshape(4, 16)
+    assert np.all(plays == plays[0]) and plays[0, 0] and 2 <= plays[0].sum() < 8
+    with pytest.raises(versions.Unfit, match="too few weak hits"):
+        versions.make("calm", normal, RATE, BAR, values, strict=True, halves=True)
