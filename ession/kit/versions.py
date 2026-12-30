@@ -128,8 +128,9 @@ def _leave_out(loop: Loop, share: float, strict: bool, halves: bool = False) -> 
     the rhythm still repeats. Loud hits, the places of the main rhythm (:data:`MAIN`)
     and the first beat stay, no bar becomes empty, and no long pause arises. Only
     if too few hits can go in this way, a weak place is also left out in some of
-    its bars. Of a structural recording (``strict``) only the loudness decides. With ``halves``, a hit and its repetition in the
-    other half go or stay together, so that the change halfway stays the same.
+    its bars. Of a structural recording (``strict``) only the loudness decides.
+    With ``halves``, a hit and its repetition in the other half go or stay together,
+    so that the change halfway stays the same.
     """
     starts, ends, level = _spans(loop)
     bar, count = 16 * loop.step, len(starts)

@@ -56,7 +56,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="A file whose hits keep their order and times, and which leads most of the others. "
              "A part of its name is enough (can be repeated)")
     add("--versions", type=int, metavar="N",
-        help="How many sounds also get a calm and an intense version, on extra tracks (default: about 8). "
+        help="How many sounds also get a calm and an intense version, on extra tracks (default: up to 8). "
              "0 makes none, also with --again")
     add("--listen", action="store_true", help="Only describe the files and stop")
     add("--workers", type=int, default=0, help="Processes that work at once (default: half of the cores, at most 4)")

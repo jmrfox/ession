@@ -114,7 +114,7 @@ def kit_tab() -> None:
                 seed = gr.Number(1, precision=0, minimum=0, label="Seed", min_width=90,
                                  info="Same seed, same set.")
             versions = gr.Dropdown(
-                [("Automatic, about 8", -1), ("None", 0), *((str(n), n) for n in (2, 4, 8, 12, 16))], value=-1,
+                [("Automatic, up to 8", -1), ("None", 0), *((str(n), n) for n in (2, 4, 8, 12, 16))], value=-1,
                 label="Sounds with a calm and an intense version",
                 info="Each gets two extra tracks of the same length, for the quiet and the full parts of a song.")
             with gr.Accordion("Which kinds of sounds", open=False):
