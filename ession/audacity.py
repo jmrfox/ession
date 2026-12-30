@@ -340,3 +340,77 @@ def write_project(
     finally:
         part.unlink(missing_ok=True)
     return path
+
+
+# ── Reading back ────────────────────────────────────────────────
+
+
+def _opened(path: str | Path) -> sqlite3.Connection:
+    """The file for reading only. Nothing is created beside it."""
+    return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+
+
+def stored_tracks(path: str | Path) -> dict[str, list[list[int]]]:
+    """For each track of a project, by its name, the numbers of its blocks in each channel.
+
+    This only reads projects that are as :func:`write_project` wrote them. If
+    Audacity saved the file afterwards, or it is damaged, a ValueError says so.
+    """
+    try:
+        with closing(_opened(path)) as db:
+            names, body = db.execute("SELECT dict, doc FROM project WHERE id = 1").fetchone()
+        return _read_tracks(names, body)
+    except (sqlite3.Error, struct.error, KeyError, IndexError, TypeError, UnicodeDecodeError) as err:
+        raise ValueError(f"{path} is not a project as ession wrote it") from err
+
+
+def _read_tracks(dictionary: bytes, body: bytes) -> dict[str, list[list[int]]]:
+    if dictionary[:2] != b"\x00\x01":
+        raise KeyError("Audacity on Windows stores the names in another form")
+    names, at = {}, 2
+    while at < len(dictionary):
+        _, number, size = struct.unpack_from("<BHH", dictionary, at)
+        names[number] = dictionary[at + 5 : at + 5 + size].decode()
+        at += 5 + size
+    forms = {5: "<?", 7: "<q", 10: "<di"}
+    tracks: dict[str, list[list[int]]] = {}
+    joined, tag, at = False, "", 0
+    values: dict[str, object] = {}
+
+    def begin() -> None:
+        """Use an element, once all its values are known."""
+        nonlocal joined
+        if tag == "wavetrack":
+            if joined:
+                tracks[values["name"]].append([])
+            else:
+                tracks[values["name"]] = [[]]
+            joined = values["linked"] != 0
+        elif tag == "waveblock":
+            next(reversed(tracks.values()))[-1].append(values["blockid"])
+
+    while at < len(body):
+        kind, number = struct.unpack_from("<BH", body, at)
+        at += 3
+        if kind in (1, 2):
+            begin()
+            tag, values = names[number] if kind == 1 else "", {}
+        elif kind == 3:
+            (size,) = struct.unpack_from("<i", body, at)
+            values[names[number]] = body[at + 4 : at + 4 + size].decode()
+            at += 4 + size
+        else:
+            values[names[number]] = struct.unpack_from(forms[kind], body, at)[0]
+            at += struct.calcsize(forms[kind])
+    return tracks
+
+
+def stored_sound(path: str | Path, blocks: list[list[int]]) -> np.ndarray:
+    """The samples of one track of :func:`stored_tracks`, one column for each channel."""
+    try:
+        with closing(_opened(path)) as db:
+            return np.stack([np.concatenate([
+                np.frombuffer(db.execute("SELECT samples FROM sampleblocks WHERE blockid = ?", (n,)).fetchone()[0], "<f4")
+                for n in channel]) for channel in blocks], axis=1)
+    except (sqlite3.Error, TypeError, ValueError) as err:
+        raise ValueError(f"A track of {path} cannot be read") from err

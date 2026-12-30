@@ -32,6 +32,7 @@ from ession.decoding import readable, shape
 from ession.kit import halfway, listen
 from ession.kit.bench import Bench, material_file
 from ession.kit.choose import BASS_LOW, Measured, audible, choose, is_bass, measure, slow_copy
+from ession.kit.finish import finished
 from ession.kit.listen import KINDS, Heard
 from ession.kit.recipes import GROUPS, SOUNDS, Planner, Recipe, draw_plan, shares
 
@@ -196,7 +197,7 @@ def _attempt(job: _MakeJob) -> _Made:
     recipe = job.recipe
     try:
         def render(bench: Bench, recipe: Recipe) -> dict[str, np.ndarray]:
-            tracks = SOUNDS[recipe.maker].make(bench, recipe)
+            tracks = finished(bench, recipe, SOUNDS[recipe.maker].make)
             return {name: audible(data, job.rate) for name, data in tracks.items()}
 
         tracks, changes = halfway.make(bench, recipe, render)

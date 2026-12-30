@@ -101,6 +101,19 @@ Only a recording that rings clearly is used, and this is measured. If there is n
 uv run scripts/song_kit.py my_sounds --groups drums,percussion,bass,imprints,pairs,textures,hits,changes
 ```
 
+## Playing, changing and writing out the sounds
+
+The tab **Play a kit** of the page opens a finished kit again. You hear its sounds together, change the ones you like, and write the chosen ones into a new project.
+
+1. **Open.** Choose a kit from the menu, which shows the newest first, or type the path of its list (`.json`). Kits that you made earlier work too. If a recording is no longer where it was, the page names it. The sounds made from it can then be played but not changed.
+2. **Play.** ▶ starts a sound. If others play already, it joins them at the next bar line. The two tracks of a pair start together. **Stop everything** is silent at once. All sounds have one fixed, quiet level, and a limiter (a device that holds back peaks) keeps the sum from distorting. The level is only for listening and is not written into any file.
+3. **Change.** Press the name of a sound. **Another one like this** makes a new sound of the same kind from the same recordings. **Density** gives fewer or more hits, **Harshness** a softer or harsher tone, and **Pitch** moves the whole sound, where 12 semitones are an octave. A control that has no effect on a sound is not shown. The changed version takes over at the next bar line. **Original** and **Changed** switch between the two while they play.
+4. **Write.** Mark the versions that you want with ☆, and press **Write the marked sounds**. You get a new Audacity project beside the first one, with `_picked` in its name, and its own list. A changed track has the word *changed* behind its number. With **Also as WAV files**, each track is also written as a file with exactly the same samples. The first project is never altered.
+
+The hits of a structural recording keep their order and their times. Such a sound can therefore only get more hits if some had been left out before.
+
+**Limitations.** A sound has one changed version, so the next change replaces it, even if it was marked. Write it first if you want to keep it. A change usually takes 3 to 6 seconds, and longer while other programs keep the processor busy. In the first one or two minutes after opening a kit it can take 10 to 40 seconds, because the recordings are then still being prepared. Reloading the page forgets the changes and marks. If Audacity 3 has saved the project of the kit, the page makes the sounds again from the list, so it does not play what you edited there.
+
 ## Making a sound again, or varying it
 
 Beside the project lies a list with the same name that ends in `.json`. It holds the settings and random numbers of every sound, also of those that were dropped. This makes four versions of the sounds 3 and 7, of which the first is the one that you know:
