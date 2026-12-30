@@ -28,6 +28,7 @@ import gradio as gr
 from ession import compiled
 from ession.audio import Audio
 from ession.kit.gui import kit_tab
+from ession.kit.gui_workbench import Desk, workbench_tab
 from ession.looplab import session
 from ession.looplab.gui_interaction import interaction_tab
 from ession.looplab.gui_parts import (
@@ -215,7 +216,7 @@ def _one_recording(work: Path, numbers: itertools.count) -> None:
     )
 
 
-def build_page(work: Path) -> gr.Blocks:
+def build_page(work: Path, desk: Desk | None = None) -> gr.Blocks:
     """The page. Everything it makes before saving goes into ``work``."""
     numbers = itertools.count(1)
     with gr.Blocks(title="Loop lab", analytics_enabled=False, fill_width=True) as page:
@@ -231,6 +232,8 @@ def build_page(work: Path) -> gr.Blocks:
             interaction_tab(work, numbers)
         with gr.Tab("Song kit"):
             kit_tab()
+        with gr.Tab("Play a kit"):
+            workbench_tab(desk or Desk(work))
     return page
 
 
@@ -255,13 +258,18 @@ def main(argv: list[str] | None = None) -> int:
         print("Press Ctrl+C here to stop. Loops that you did not save are then deleted.")
         # Fonts already on the computer, so that none are fetched from Google.
         fonts = {"font": ["system-ui", "sans-serif"], "font_mono": ["ui-monospace", "monospace"]}
-        build_page(work).launch(
-            **LAUNCH,
-            server_port=args.port,
-            inbrowser=not args.no_browser,
-            allowed_paths=[str(work)],
-            theme=gr.themes.Default(**fonts),
-            css=CSS,
-            head=HEAD,
-        )
+        desk = Desk(work)
+        desk.workers.wake()  # it needs some seconds, which nobody has to wait for now
+        try:
+            build_page(work, desk).launch(
+                **LAUNCH,
+                server_port=args.port,
+                inbrowser=not args.no_browser,
+                allowed_paths=[str(work)],
+                theme=gr.themes.Default(**fonts),
+                css=CSS,
+                head=HEAD,
+            )
+        finally:
+            desk.close()
     return 0

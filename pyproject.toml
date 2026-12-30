@@ -25,6 +25,7 @@ include = ["ession*"]
 
 [tool.setuptools.package-data]
 "ession.looplab" = ["*.js"]
+"ession.kit" = ["*.js"]
 
 [dependency-groups]
 dev = [
