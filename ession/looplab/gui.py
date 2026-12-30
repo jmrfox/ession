@@ -259,6 +259,7 @@ def main(argv: list[str] | None = None) -> int:
         # Fonts already on the computer, so that none are fetched from Google.
         fonts = {"font": ["system-ui", "sans-serif"], "font_mono": ["ui-monospace", "monospace"]}
         desk = Desk(work)
+        desk.workers.wake()  # it needs some seconds, which nobody has to wait for now
         try:
             build_page(work, desk).launch(
                 **LAUNCH,

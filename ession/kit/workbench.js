@@ -65,7 +65,7 @@ function nextBar() {
 
 async function load(sound, version) {
   if (sound.buffers[version]) return sound.buffers[version];
-  const files = sound.files[version] ?? (sound.files[version] = (await ask("sound", { kit: kit.kit, number: sound.number })).files);
+  const files = sound.files[version] ?? (sound.files[version] = (await ask("sound", { kit: kit.kit, number: sound.number, version })).files);
   const buffers = await Promise.all(files.map(async (file) => {
     const answer = await fetch(file);
     if (!answer.ok) throw new Error("A sound could not be loaded.");
@@ -200,7 +200,7 @@ function draw(sound) {
   mark.setAttribute("aria-label", `Mark ${sound.names[0]}`);
   mark.setAttribute("aria-pressed", String(!!sound.marks[sound.version]));
   cell.querySelector("small").textContent =
-    `${sound.version === "changed" ? "changed · " : ""}${sound.bars} ${sound.bars === 1 ? "bar" : "bars"} · ${sound.from}`;
+    `${sound.version === "original" ? "" : `${sound.version} · `}${sound.bars} ${sound.bars === 1 ? "bar" : "bars"} · ${sound.from}`;
 }
 
 function mark(sound, version) {
@@ -212,7 +212,7 @@ function mark(sound, version) {
 }
 
 const chosen = () => [...sounds.values()].flatMap((s) =>
-  [...(s.marks.original ? [[s.number, false]] : []), ...(s.marks.changed ? [[s.number, true]] : [])]);
+  Object.keys(s.marks).filter((version) => s.marks[version]).map((version) => [s.number, version]));
 
 function detail() {
   const sound = selected, box = part("detail");
@@ -277,28 +277,30 @@ function show(found) {
       groups.set(entry.group, cells);
     }
     const cell = text("div", "", "cell");
-    const sound = { ...entry, cell, version: "original", files: {}, buffers: {}, marks: {}, values: {}, note: "", voice: null, wanted: false };
+    const sound = { ...entry, cell, files: {}, buffers: {}, marks: {}, values: {}, note: "", voice: null, wanted: false };
     const play = text("button", "▶", "play"), name = text("button", "", "name"), star = text("button", "☆", "mark");
     name.append(text("span", entry.names.join(" and ")), text("small", ""));
     name.title = `${entry.names.join(" and ")}, made from ${entry.from}`;
     play.onclick = () => toggle(sound);
     star.onclick = () => mark(sound, sound.version);
     name.onclick = () => {
-      const old = selected;
-      selected = sound;
+      // A calm or intense version is made from the normal sound, which is the one that can be changed.
+      const normal = sounds.get(`${sound.number} original`), old = selected;
+      if (!normal) return say("The normal version of this sound is not in this project, so it can only be played and written.");
+      selected = normal;
       if (old) draw(old);
-      draw(sound);
+      draw(normal);
       detail();
       part("detail").scrollIntoView({ block: "nearest", behavior: "smooth" }); // in a narrow window it is below the list
-      ask("warm", { kit: kit.kit, number: sound.number }).catch(() => {}); // a real change reports what is wrong
+      ask("warm", { kit: kit.kit, number: normal.number }).catch(() => {}); // a real change reports what is wrong
     };
     cell.append(play, name, star);
     groups.get(entry.group).append(cell);
-    sounds.set(entry.number, sound);
+    sounds.set(`${entry.number} ${entry.version}`, sound);
     draw(sound);
   }
   part("main").hidden = false;
-  say(`${kit.name}: ${kit.sounds.length} sounds at ${Math.round(kit.tempo * 10) / 10} BPM. Press ▶ to play a sound, and its name to change it.` +
+  say(`${kit.name}: ${new Set(kit.sounds.map((s) => s.number)).size} sounds at ${Math.round(kit.tempo * 10) / 10} BPM. Press ▶ to play a sound, and its name to change it.` +
     (kit.missing.length ? ` These recordings are no longer where they were, so sounds made from them can be played but not changed: ${kit.missing.join(", ")}.` : ""));
 }
 

@@ -120,12 +120,20 @@ class Desk:
         return {
             "kit": number, "name": bench.listing.stem, "rate": bench.rate, "bar": bench.bar,
             "tempo": bench.tempo, "missing": bench.missing,
-            "sounds": [{"number": n, "group": GROUPS[r.group][0], "names": bench.names(n), "bars": r.bars,
-                        "from": " + ".join(dict.fromkeys(labels[s] for s in r.sources)),
-                        "controls": bench.controls(n)} for n, r in bench.recipes.items()]}
+            "sounds": [
+                {"number": n, "version": version, "group": GROUPS[r.group][0], "names": names, "bars": r.bars,
+                 "from": " + ".join(dict.fromkeys(labels[s] for s in r.sources)),
+                 "controls": bench.controls(n) if version == "original" else {}}
+                for n, r in bench.recipes.items() for version, names in self._cards(bench, n)]}
+
+    @staticmethod
+    def _cards(bench: Workbench, number: int) -> list[tuple[str, list[str]]]:
+        """The versions of a sound that are in the project, in the order of their tracks."""
+        found = {"original": bench.names(number), **{v: [t] for v, t in bench.extras(number).items()}}
+        return [(v, found[v]) for v in ("calm", "original", "intense") if found.get(v)]
 
     def _sound(self, asked: dict) -> dict:
-        return {"files": [_address(p) for p in self.open[asked["kit"]].original(asked["number"])]}
+        return {"files": [_address(p) for p in self.open[asked["kit"]].files(asked["number"], asked["version"])]}
 
     def _warm(self, asked: dict) -> dict:
         self.open[asked["kit"]].warm(asked["number"])
@@ -137,7 +145,7 @@ class Desk:
         return {"files": [_address(p) for p in files], "seconds": seconds, "controls": bench.controls(asked["number"])}
 
     def _write(self, asked: dict) -> dict:
-        kit = self.open[asked["kit"]].write([(n, bool(c)) for n, c in asked["chosen"]], bool(asked["stems"]))
+        kit = self.open[asked["kit"]].write([(n, v) for n, v in asked["chosen"]], bool(asked["stems"]))
         return {"project": str(kit.project), "stems": str(kit.stems or ""), "tracks": kit.summary["tracks"]}
 
     def close(self) -> None:
