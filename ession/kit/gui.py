@@ -113,6 +113,10 @@ def kit_tab() -> None:
                                    info="Usual length, with a small change halfway.")
                 seed = gr.Number(1, precision=0, minimum=0, label="Seed", min_width=90,
                                  info="Same seed, same set.")
+            versions = gr.Dropdown(
+                [("Automatic, up to 8", -1), ("None", 0), *((str(n), n) for n in (2, 4, 8, 12, 16))], value=-1,
+                label="Sounds with a calm and an intense version",
+                info="Each gets two extra tracks of the same length, for the quiet and the full parts of a song.")
             with gr.Accordion("Which kinds of sounds", open=False):
                 groups = gr.CheckboxGroup(
                     [(f"{label}: {text}", key) for key, (label, _, text) in GROUPS.items()],
@@ -136,12 +140,12 @@ def kit_tab() -> None:
                                        label="Its real kind", min_width=160)
                     correct_button = gr.Button("Correct it", min_width=100)
 
-    controls = [corrections, structure, sounds, wild, tempo, bars, seed, groups, stems]
+    controls = [corrections, structure, sounds, wild, tempo, bars, seed, groups, stems, versions]
 
-    def read(kinds, structure, sounds, wild, tempo, bars, seed, groups, stems):
+    def read(kinds, structure, sounds, wild, tempo, bars, seed, groups, stems, versions):
         return KitSettings(float(tempo) if tempo else None, int(sounds), int(bars), float(wild), int(seed or 0),
                            tuple(g for g in GROUPS if g in groups), bool(stems), dict(kinds),
-                           tuple(structure or ()))
+                           tuple(structure or ()), versions=None if versions is None or versions < 0 else int(versions))
 
     def make(folder, files, name, *values, progress=gr.Progress()):
         with explained():

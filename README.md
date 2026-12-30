@@ -217,7 +217,8 @@ setting is needed.
 `--structure breakbeat` keeps the rhythm of the file with this word in its name
 and lets it lead most other sounds. `--seed 2` makes another set from the same files, and
 `--help` explains the other options. The page in the browser has a tab for this
-too (see the next section). [Page 21 of the guide](docs/21-song-kits.md)
+too (see the next section). Up to eight of the loops also get a calm and an
+intense version, for the quiet and the full parts of a song. [Page 21 of the guide](docs/21-song-kits.md)
 explains what is in a kit and how the sounds are chosen. In the tab
 **Play a kit** of the page you can hear the sounds of a finished kit together,
 change them, and [write the chosen ones](docs/21-song-kits.md#playing-changing-and-writing-out-the-sounds)
