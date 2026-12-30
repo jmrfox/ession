@@ -81,7 +81,7 @@ def _sounds(folder):
 # The projects and the analysed recordings are slow to make. So there are few of them, they are
 # small, and all test processes share them. The groups that are missing here are in other kits below.
 COUNT = 5
-SETTINGS = dict(sounds=COUNT, bars=1, workers=1, groups=("drums", "pairs", "hits", "instruments"))
+SETTINGS = dict(sounds=COUNT, bars=1, workers=1, versions=0, groups=("drums", "pairs", "hits", "instruments"))
 
 
 @pytest.fixture(scope="module")
@@ -240,12 +240,29 @@ def test_progress_runs_from_start_to_end(kit):
     assert shares_ == sorted(shares_) and shares_[-1] == 1
 
 
-def test_the_same_seed_gives_the_same_set_and_another_seed_another(kit, sounds, tmp_path):
+def test_the_same_seed_gives_the_same_set_and_versions_only_add_tracks(kit, sounds, tmp_path, monkeypatch):
     def content(made):
-        return [t["clips"][0]["data"] for t in read_project(made.project)["tracks"]]
-    same = make_kit([sounds], tmp_path, KitSettings(**SETTINGS), name="a")
-    assert [s["tracks"] for s in same.summary["sounds"]] == [s["tracks"] for s in kit.summary["sounds"]]
-    assert all(np.array_equal(a, b) for a, b in zip(content(same), content(kit), strict=True))
+        return {t["name"]: t["clips"][0]["data"] for t in read_project(made.project)["tracks"]}
+    assert not any("versions" in s for s in kit.summary["sounds"])  # it was made with 0
+    # These short sounds have few weak hits. The limits that they miss are tested in test_versions.py.
+    monkeypatch.setattr(build.versions, "_check", lambda *_: None)
+    monkeypatch.setattr(build.versions, "_nearest", lambda features, others: np.inf)
+    same = make_kit([sounds], tmp_path, KitSettings(**{**SETTINGS, "versions": 2}), name="a")
+    new, old = content(same), content(kit)
+    assert [name for name in new if name in old] == list(old)
+    assert all(np.array_equal(new[name], old[name]) for name in old)
+    entry = next(s for s in same.summary["sounds"] if "versions" in s)
+    calm, normal, intense = entry["tracks"]  # they stand next to each other
+    assert calm.split()[:3] == [*normal.split()[:2], "calm"] and intense.split()[:3] == [*normal.split()[:2], "intense"]
+    assert len(new) == len(old) + 2 * sum("versions" in s for s in same.summary["sounds"])
+    assert new[calm].shape[0] == new[normal].shape[0] == new[intense].shape[0]
+    again = content(make_again(same.listing, [entry["number"]], tmp_path, workers=1))
+    assert len(again) == 3 and all(np.array_equal(a, new[name]) for a, name in zip(again.values(), entry["tracks"]))
+    plain = make_again(same.listing, [entry["number"]], tmp_path, workers=1, with_versions=False)
+    assert len(content(plain)) == 1
+
+
+def test_another_seed_gives_another_set(sounds, tmp_path):
     # Two small kits that differ only in their seed.
     small = dict(sounds=2, bars=1, workers=1, groups=("hits",))
     one, two = (make_kit([sounds / "knock.wav"], tmp_path, KitSettings(**small, seed=n)).summary for n in (1, 2))
